@@ -49,6 +49,11 @@ private fun CrossMacroApp(resumeCount: Int) {
     var backend by remember { mutableStateOf("Otomatis") }
     var repeatCount by remember { mutableIntStateOf(saved?.repeatCount ?: 1) }
     var showSettings by remember { mutableStateOf(false) }
+    var showMultiTouchDialog by remember { mutableStateOf(false) }
+    var firstX by remember { mutableStateOf("") }
+    var firstY by remember { mutableStateOf("") }
+    var secondX by remember { mutableStateOf("") }
+    var secondY by remember { mutableStateOf("") }
     var macroName by remember { mutableStateOf(saved?.name ?: "Macro baru") }
     val serviceEnabled = remember { mutableStateOf(isAccessibilityEnabled(context)) }
     val shizukuReady = remember { mutableStateOf(ShizukuBridge.hasPermission()) }
@@ -98,32 +103,50 @@ private fun CrossMacroApp(resumeCount: Int) {
                                 OutlinedButton(modifier = Modifier.weight(1f), enabled = !recording && !playing && steps.isNotEmpty(), onClick = {
                                     playing = true
                                     scope.launch {
-                                        val active = MacroAccessibilityService.instance
-                                        if (backend == "Shizuku" && !ShizukuBridge.hasPermission()) { status = "Shizuku belum siap"; playing = false; handleShizuku(context); return@launch }
-                                        if (backend != "Shizuku" && active == null && (backend == "Accessibility" || !ShizukuBridge.hasPermission())) { status = "Aktifkan Accessibility atau Shizuku"; playing = false; openAccessibilitySettings(context); return@launch }
-                                        status = "Menjalankan macro…"
-                                        kotlin.repeat(repeatCount) {
-                                            for (step in steps) {
-                                                when (step.type) {
-                                                    StepType.TAP -> {
-                                                        val usedShizuku = backend == "Shizuku" || (backend == "Otomatis" && active == null)
-                                                        if (usedShizuku) ShizukuBridge.tap(context, step.x, step.y).onFailure { status = it.message ?: "Shizuku gagal" }
-                                                        else active?.tap(step.x, step.y)
-                                                    }
-                                                    StepType.TEXT -> {
-                                                        val done = if (backend != "Shizuku") active?.setFocusedText(step.value) == true else false
-                                                        if (!done) ShizukuBridge.text(context, step.value).onFailure { status = "Input teks gagal: ${it.message}" }
-                                                    }
-                                                    StepType.KEY -> {
-                                                        if (backend == "Accessibility" || (backend == "Otomatis" && !ShizukuBridge.hasPermission())) status = "Replay tombol keyboard memerlukan Shizuku"
-                                                        else ShizukuBridge.keyEvent(context, step.keyCode).onFailure { status = "Key event gagal: ${it.message}" }
-                                                    }
-                                                    StepType.WAIT -> delay(step.delayMs)
-                                                }
-                                                delay(step.delayMs.coerceAtLeast(120))
+                                        try {
+                                            val active = MacroAccessibilityService.instance
+                                            if (steps.any { it.type == StepType.MULTI_TAP } && active == null) {
+                                                status = "Multi-touch memerlukan Accessibility Service aktif"
+                                                playing = false
+                                                openAccessibilitySettings(context)
+                                                return@launch
                                             }
+                                            if (backend == "Shizuku" && !ShizukuBridge.hasPermission()) { status = "Shizuku belum siap"; playing = false; handleShizuku(context); return@launch }
+                                            if (backend != "Shizuku" && active == null && (backend == "Accessibility" || !ShizukuBridge.hasPermission())) { status = "Aktifkan Accessibility atau Shizuku"; playing = false; openAccessibilitySettings(context); return@launch }
+                                            status = "Menjalankan macro…"
+                                            kotlin.repeat(repeatCount) {
+                                                for (step in steps) {
+                                                    when (step.type) {
+                                                        StepType.TAP -> {
+                                                            val usedShizuku = backend == "Shizuku" || (backend == "Otomatis" && active == null)
+                                                            if (usedShizuku) ShizukuBridge.tap(context, step.x, step.y).onFailure { status = it.message ?: "Shizuku gagal" }
+                                                            else active?.tap(step.x, step.y)
+                                                        }
+                                                        StepType.MULTI_TAP -> {
+                                                            val points = step.touches
+                                                            if (points.size < 2) error("Macro multi-touch tidak memiliki dua titik koordinat")
+                                                            active?.multiTap(points, step.gestureDurationMs)
+                                                                ?: error("Accessibility Service tidak aktif")
+                                                        }
+                                                        StepType.TEXT -> {
+                                                            val done = if (backend != "Shizuku") active?.setFocusedText(step.value) == true else false
+                                                            if (!done) ShizukuBridge.text(context, step.value).onFailure { status = "Input teks gagal: ${it.message}" }
+                                                        }
+                                                        StepType.KEY -> {
+                                                            if (backend == "Accessibility" || (backend == "Otomatis" && !ShizukuBridge.hasPermission())) status = "Replay tombol keyboard memerlukan Shizuku"
+                                                            else ShizukuBridge.keyEvent(context, step.keyCode).onFailure { status = "Key event gagal: ${it.message}" }
+                                                        }
+                                                        StepType.WAIT -> delay(step.delayMs)
+                                                    }
+                                                    if (step.type != StepType.WAIT && step.delayMs > 0L) delay(step.delayMs)
+                                                }
+                                            }
+                                            status = "Playback selesai"
+                                        } catch (error: Exception) {
+                                            status = "Playback gagal: ${error.message ?: "kesalahan tidak diketahui"}"
+                                        } finally {
+                                            playing = false
                                         }
-                                        playing = false; status = "Playback selesai"
                                     }
                                 }) { Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Putar") }
                             }
@@ -136,10 +159,19 @@ private fun CrossMacroApp(resumeCount: Int) {
                         StatusCard("Shizuku", if (shizukuReady.value) "Terhubung" else "Tidak siap", shizukuReady.value, Modifier.weight(1f)) { handleShizuku(context) }
                     }
                 }
-                item { Text("Langkah macro", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
-                if (steps.isEmpty()) item { Text("Belum ada langkah. Mulai rekam, lalu lakukan interaksi pada aplikasi lain.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("Langkah macro", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        OutlinedButton(onClick = { showMultiTouchDialog = true }) {
+                            Icon(Icons.Default.TouchApp, null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Tambah 2 jari")
+                        }
+                    }
+                }
+                if (steps.isEmpty()) item { Text("Belum ada langkah. Rekam interaksi UI, atau tambahkan koordinat multi-touch untuk game.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 itemsIndexed(steps) { index, step ->
-                    ListItem(leadingContent = { Icon(when(step.type) { StepType.TAP -> Icons.Default.TouchApp; StepType.TEXT, StepType.KEY -> Icons.Default.Keyboard; StepType.WAIT -> Icons.Default.Timer; else -> Icons.Default.Info }, null) }, headlineContent = { Text("${index + 1}. ${step.type}") }, supportingContent = { Text(when(step.type) { StepType.TAP -> "Posisi ${step.x}, ${step.y}"; StepType.TEXT -> step.value.take(80); StepType.KEY -> "KeyCode ${step.keyCode}"; StepType.WAIT -> "${step.delayMs} ms"; else -> step.type.name }) }, trailingContent = { IconButton(onClick = { steps = steps.toMutableList().also { it.removeAt(index) } }) { Icon(Icons.Default.DeleteOutline, "Hapus") } })
+                    ListItem(leadingContent = { Icon(when(step.type) { StepType.TAP -> Icons.Default.TouchApp; StepType.TEXT, StepType.KEY -> Icons.Default.Keyboard; StepType.WAIT -> Icons.Default.Timer; else -> Icons.Default.Info }, null) }, headlineContent = { Text("${index + 1}. ${step.type}") }, supportingContent = { Text(when(step.type) { StepType.TAP -> "Posisi ${step.x}, ${step.y}"; StepType.MULTI_TAP -> step.touches.joinToString(" • ") { "(${it.x}, ${it.y})" } + " • ${step.gestureDurationMs} ms"; StepType.TEXT -> step.value.take(80); StepType.KEY -> "KeyCode ${step.keyCode}"; StepType.WAIT -> "${step.delayMs} ms" }) }, trailingContent = { IconButton(onClick = { steps = steps.toMutableList().also { it.removeAt(index) } }) { Icon(Icons.Default.DeleteOutline, "Hapus") } })
                     HorizontalDivider()
                 }
                 item {
@@ -158,6 +190,39 @@ private fun CrossMacroApp(resumeCount: Int) {
                 item { Text("Catatan: perekaman saat ini menangkap event klik komponen dan perubahan teks yang dilaporkan Android. Ini bukan perekam sentuhan mentah universal.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
+        if (showMultiTouchDialog) AlertDialog(
+            onDismissRequest = { showMultiTouchDialog = false },
+            title = { Text("Tambah sentuhan dua jari") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Masukkan koordinat layar dalam piksel. Kedua titik akan ditekan bersamaan.")
+                    OutlinedTextField(value = firstX, onValueChange = { firstX = it.filter(Char::isDigit) }, label = { Text("Jari 1: X") }, singleLine = true)
+                    OutlinedTextField(value = firstY, onValueChange = { firstY = it.filter(Char::isDigit) }, label = { Text("Jari 1: Y") }, singleLine = true)
+                    OutlinedTextField(value = secondX, onValueChange = { secondX = it.filter(Char::isDigit) }, label = { Text("Jari 2: X") }, singleLine = true)
+                    OutlinedTextField(value = secondY, onValueChange = { secondY = it.filter(Char::isDigit) }, label = { Text("Jari 2: Y") }, singleLine = true)
+                    Text("Playback multi-touch menggunakan Accessibility Service, bukan Shizuku.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = listOf(firstX, firstY, secondX, secondY).all { it.toIntOrNull() != null },
+                    onClick = {
+                        steps = steps + MacroStep(
+                            type = StepType.MULTI_TAP,
+                            touches = listOf(
+                                TouchPoint(firstX.toInt(), firstY.toInt()),
+                                TouchPoint(secondX.toInt(), secondY.toInt())
+                            ),
+                            delayMs = 0,
+                            gestureDurationMs = 70
+                        )
+                        showMultiTouchDialog = false
+                        status = "Langkah sentuhan dua jari ditambahkan"
+                    }
+                ) { Text("Tambah") }
+            },
+            dismissButton = { TextButton(onClick = { showMultiTouchDialog = false }) { Text("Batal") } }
+        )
         if (showSettings) AlertDialog(onDismissRequest = { showSettings = false }, title = { Text("Pengaturan & izin") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Metode kontrol")
