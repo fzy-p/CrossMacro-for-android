@@ -13,9 +13,13 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.TextView
 import dev.crossmacro.android.data.MacroStep
 import dev.crossmacro.android.data.StepType
+import dev.crossmacro.android.engine.Controller
+import dev.crossmacro.android.engine.MacroStore
 import dev.crossmacro.android.engine.Recorder
+import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
@@ -39,7 +43,7 @@ class Overlays(private val service: MacroAccessibilityService) {
     }
 
     fun showCapture() {
-        removeCapture()
+        hide()
         var downX = 0f
         var downY = 0f
         var downAt = 0L
@@ -84,7 +88,7 @@ class Overlays(private val service: MacroAccessibilityService) {
                 val sent = service.gesture(step) { handler.removeCallbacks(restore); handler.postDelayed(restore, 50) }
                 handler.postDelayed(restore, if (sent) step.durationMs + 1000 else 0)
             }
-        }, 80)
+        }, 50)
     }
 
     private fun setTouchable(touchable: Boolean) {
@@ -95,16 +99,76 @@ class Overlays(private val service: MacroAccessibilityService) {
         windows.updateViewLayout(view, params)
     }
 
+    private var bubble: View? = null
+    private var panel: View? = null
+
     fun showStop(label: String, onStop: () -> Unit) {
+        hide()
+        addStop(label, onStop)
+    }
+
+    /** Adds the Stop button on top of whatever is shown. Keeps the screen on so long pauses keep running. */
+    fun addStop(label: String, onStop: () -> Unit) {
         removeStop()
-        val button = Button(service).apply { text = label; setOnClickListener { onStop() } }
+        val button = Button(service).apply { text = label; isAllCaps = false; setOnClickListener { onStop() } }
         windows.addView(button, params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            flags = flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         })
         stopButton = button
     }
 
+    fun setStopLabel(label: String) { (stopButton as? Button)?.text = label }
+
+    /** Small button that opens the popup, shown while nothing is recording or playing. */
+    fun showBubble() {
+        hide()
+        if (!MacroStore.popupEnabled(service)) return
+        val density = service.resources.displayMetrics.density
+        val size = (44 * density).toInt()
+        val view = TextView(service).apply {
+            text = "CM"; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.argb(200, 40, 90, 180)) }
+        }
+        val layout = params(size, size).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+        var startRaw = 0f
+        var startY = 0
+        var dragged = false
+        view.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { startRaw = event.rawY; startY = layout.y; dragged = false }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = event.rawY - startRaw
+                    if (abs(dy) > 8 * density) { dragged = true; layout.y = startY + dy.toInt(); windows.updateViewLayout(view, layout) }
+                }
+                MotionEvent.ACTION_UP -> if (!dragged) showPanel()
+            }
+            true
+        }
+        windows.addView(view, layout)
+        bubble = view
+    }
+
+    private fun showPanel() {
+        hide()
+        val metrics = service.resources.displayMetrics
+        val view = buildPopup(service, close = { showBubble() }, rebuild = { showPanel() })
+        val width = minOf((320 * metrics.density).toInt(), (metrics.widthPixels * 0.92f).toInt())
+        val layout = params(width, (metrics.heightPixels * 0.7f).toInt()).apply {
+            gravity = Gravity.CENTER
+            // Focusable, so the number fields can open the keyboard.
+            flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        }
+        windows.addView(view, layout)
+        panel = view
+    }
+
     private fun removeCapture() { capture?.let { windows.removeView(it) }; capture = null }
     private fun removeStop() { stopButton?.let { windows.removeView(it) }; stopButton = null }
-    fun hide() { handler.removeCallbacksAndMessages(null); removeCapture(); removeStop() }
+    fun hide() {
+        handler.removeCallbacksAndMessages(null)
+        removeCapture(); removeStop()
+        bubble?.let { windows.removeView(it) }; bubble = null
+        panel?.let { windows.removeView(it) }; panel = null
+    }
 }

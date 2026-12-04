@@ -7,35 +7,41 @@ import android.graphics.Path
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import dev.crossmacro.android.MainActivity
 import dev.crossmacro.android.data.MacroStep
 import dev.crossmacro.android.data.StepType
+import dev.crossmacro.android.engine.Controller
 import dev.crossmacro.android.engine.Recorder
 
 class MacroAccessibilityService : AccessibilityService() {
     private var overlays: Overlays? = null
 
-    override fun onServiceConnected() { instance = this; overlays = Overlays(this) }
+    override fun onServiceConnected() {
+        instance = this
+        Controller.load(this)
+        overlays = Overlays(this).also { it.showBubble() }
+    }
 
     // Touches are captured by the overlay, so UI events are not recorded (that would duplicate steps).
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
 
     override fun onUnbind(intent: Intent?): Boolean { release(); return super.onUnbind(intent) }
     override fun onDestroy() { release(); super.onDestroy() }
-    private fun release() { Recorder.stop(); overlays?.hide(); overlays = null; instance = null }
+    private fun release() {
+        instance = null
+        Controller.stopPlayback()
+        Controller.stopRecording()
+        overlays?.hide(); overlays = null
+    }
 
     fun startRecording() {
         Recorder.start()
         overlays?.showCapture()
-        overlays?.showStop("■ Stop") {
-            Recorder.stop()
-            overlays?.hide()
-            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-        }
+        overlays?.addStop("■ Stop") { Controller.stopRecording() }
     }
 
-    fun showStop(onStop: () -> Unit) { overlays?.showStop("■ Stop", onStop) }
-    fun hideOverlays() { overlays?.hide() }
+    fun showStop(label: String, onStop: () -> Unit) { overlays?.showStop(label, onStop) }
+    fun setStopLabel(label: String) { overlays?.setStopLabel(label) }
+    fun showIdle() { overlays?.showBubble() }
 
     override fun onInterrupt() = Unit
 
