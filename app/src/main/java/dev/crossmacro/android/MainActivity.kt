@@ -188,7 +188,7 @@ private fun CrossMacroApp(resumeCount: Int) {
                     }
                 }
                 item { Text("Backend: $backend", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                item { Text("Catatan: perekaman saat ini menangkap event klik komponen dan perubahan teks yang dilaporkan Android. Ini bukan perekam sentuhan mentah universal.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                item { Text("Catatan: perekaman otomatis menangkap klik komponen dan perubahan teks yang dilaporkan Android. Sentuhan mentah di game tidak selalu tersedia untuk Accessibility, jadi koordinat multi-touch saat ini ditambahkan manual.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
         if (showMultiTouchDialog) AlertDialog(
