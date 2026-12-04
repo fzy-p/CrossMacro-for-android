@@ -1,0 +1,58 @@
+package dev.crossmacro.android.shizuku
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.ServiceConnection
+import android.os.IBinder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import rikka.shizuku.Shizuku
+import rikka.shizuku.Shizuku.UserServiceArgs
+
+object ShizukuBridge {
+    private const val REQUEST_CODE = 7104
+    @Volatile private var remote: IShellService? = null
+    @Volatile private var bound = false
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            remote = IShellService.Stub.asInterface(service)
+        }
+        override fun onServiceDisconnected(name: ComponentName?) { remote = null; bound = false }
+    }
+
+    fun isAvailable(): Boolean = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+    fun hasPermission(): Boolean = isAvailable() && Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED
+    fun requestPermission() {
+        if (isAvailable() && !hasPermission()) Shizuku.requestPermission(REQUEST_CODE)
+    }
+    fun bind(context: Context) {
+        if (!hasPermission() || bound) return
+        val args = UserServiceArgs(ComponentName(context, ShellUserService::class.java))
+            .daemon(false)
+            .processNameSuffix("crossmacro")
+            .debuggable(false)
+        Shizuku.bindUserService(args, connection)
+        bound = true
+    }
+    suspend fun tap(context: Context, x: Int, y: Int): Result<String> = withContext(Dispatchers.IO) {
+        runCatching { requireRemote(context).tap(x, y).also { check(it.startsWith("exit=0")) { it } } }
+    }
+    suspend fun text(context: Context, value: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching { requireRemote(context).text(value).also { check(it.startsWith("exit=0")) { it } } }
+    }
+    suspend fun keyEvent(context: Context, keyCode: Int): Result<String> = withContext(Dispatchers.IO) {
+        runCatching { requireRemote(context).keyEvent(keyCode).also { check(it.startsWith("exit=0")) { it } } }
+    }
+    private suspend fun requireRemote(context: Context): IShellService {
+        check(hasPermission()) { "Shizuku belum diberi izin" }
+        bind(context)
+        for (attempt in 0 until 50) {
+            val current = remote
+            if (current != null) return current
+            delay(100)
+        }
+        error("Shizuku UserService belum siap. Periksa status Shizuku lalu coba lagi.")
+    }
+}
