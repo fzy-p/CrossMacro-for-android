@@ -54,6 +54,7 @@ private fun CrossMacroApp(resumeCount: Int) {
     var firstY by remember { mutableStateOf("") }
     var secondX by remember { mutableStateOf("") }
     var secondY by remember { mutableStateOf("") }
+    var touchDuration by remember { mutableStateOf("250") }
     var macroName by remember { mutableStateOf(saved?.name ?: "Macro baru") }
     val serviceEnabled = remember { mutableStateOf(isAccessibilityEnabled(context)) }
     val shizukuReady = remember { mutableStateOf(ShizukuBridge.hasPermission()) }
@@ -200,12 +201,13 @@ private fun CrossMacroApp(resumeCount: Int) {
                     OutlinedTextField(value = firstY, onValueChange = { firstY = it.filter(Char::isDigit) }, label = { Text("Jari 1: Y") }, singleLine = true)
                     OutlinedTextField(value = secondX, onValueChange = { secondX = it.filter(Char::isDigit) }, label = { Text("Jari 2: X") }, singleLine = true)
                     OutlinedTextField(value = secondY, onValueChange = { secondY = it.filter(Char::isDigit) }, label = { Text("Jari 2: Y") }, singleLine = true)
+                    OutlinedTextField(value = touchDuration, onValueChange = { touchDuration = it.filter(Char::isDigit) }, label = { Text("Durasi tekan (ms)") }, singleLine = true)
                     Text("Playback multi-touch menggunakan Accessibility Service, bukan Shizuku.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = listOf(firstX, firstY, secondX, secondY).all { it.toIntOrNull() != null },
+                    enabled = listOf(firstX, firstY, secondX, secondY).all { it.toIntOrNull() != null } && (touchDuration.toLongOrNull() ?: 0L) in 1L..60000L,
                     onClick = {
                         steps = steps + MacroStep(
                             type = StepType.MULTI_TAP,
@@ -214,7 +216,7 @@ private fun CrossMacroApp(resumeCount: Int) {
                                 TouchPoint(secondX.toInt(), secondY.toInt())
                             ),
                             delayMs = 0,
-                            gestureDurationMs = 70
+                            gestureDurationMs = touchDuration.toLong()
                         )
                         showMultiTouchDialog = false
                         status = "Langkah sentuhan dua jari ditambahkan"
