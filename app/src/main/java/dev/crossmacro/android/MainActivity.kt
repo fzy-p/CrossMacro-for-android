@@ -28,27 +28,49 @@ import dev.crossmacro.android.service.MacroAccessibilityService
 import dev.crossmacro.android.shizuku.ShizukuBridge
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import rikka.shizuku.Shizuku
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { CrossMacroApp() } }
+    private var resumeCount by mutableIntStateOf(0)
+    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { CrossMacroApp(resumeCount) } }
+    override fun onResume() { super.onResume(); resumeCount++ }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CrossMacroApp() {
+private fun CrossMacroApp(resumeCount: Int) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var recording by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
-    var steps by remember { mutableStateOf(Recorder.steps) }
     var saved by remember { mutableStateOf(MacroStore.load(context)) }
+    var steps by remember { mutableStateOf(Recorder.steps.ifEmpty { saved?.steps.orEmpty() }) }
     var status by remember { mutableStateOf("Siap") }
     var backend by remember { mutableStateOf("Otomatis") }
-    var repeatCount by remember { mutableIntStateOf(1) }
+    var repeatCount by remember { mutableIntStateOf(saved?.repeatCount ?: 1) }
     var showSettings by remember { mutableStateOf(false) }
-    var macroName by remember { mutableStateOf("Macro baru") }
+    var macroName by remember { mutableStateOf(saved?.name ?: "Macro baru") }
     val serviceEnabled = remember { mutableStateOf(isAccessibilityEnabled(context)) }
     val shizukuReady = remember { mutableStateOf(ShizukuBridge.hasPermission()) }
+    fun refreshStatus() {
+        serviceEnabled.value = isAccessibilityEnabled(context)
+        shizukuReady.value = ShizukuBridge.hasPermission()
+        if (shizukuReady.value) runCatching { ShizukuBridge.bind(context) }
+    }
+    LaunchedEffect(resumeCount) { refreshStatus() }
+    DisposableEffect(Unit) {
+        val received = Shizuku.OnBinderReceivedListener { refreshStatus() }
+        val dead = Shizuku.OnBinderDeadListener { refreshStatus() }
+        val permission = Shizuku.OnRequestPermissionResultListener { _, _ -> refreshStatus() }
+        Shizuku.addBinderReceivedListenerSticky(received)
+        Shizuku.addBinderDeadListener(dead)
+        Shizuku.addRequestPermissionResultListener(permission)
+        onDispose {
+            Shizuku.removeBinderReceivedListener(received)
+            Shizuku.removeBinderDeadListener(dead)
+            Shizuku.removeRequestPermissionResultListener(permission)
+        }
+    }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) runCatching { context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(MacroCodec.encode(Macro(macroName, steps, repeatCount))) } }
             .onSuccess { status = "Macro diekspor" }.onFailure { status = "Ekspor gagal: ${it.message}" }
@@ -60,7 +82,7 @@ private fun CrossMacroApp() {
     }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = androidx.compose.ui.graphics.Color(0xFF8AB4F8), secondary = androidx.compose.ui.graphics.Color(0xFF80CBC4))) {
-        Scaffold(topBar = { TopAppBar(title = { Column { Text("CrossMacro", fontWeight = FontWeight.Bold); Text("Android • v0.1.0", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }, actions = { IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Pengaturan") } }) }) { padding ->
+        Scaffold(topBar = { TopAppBar(title = { Column { Text("CrossMacro", fontWeight = FontWeight.Bold); Text("Android • v0.1.1", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }, actions = { IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Pengaturan") } }) }) { padding ->
             LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 28.dp)) {
                 item {
                     Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
@@ -69,14 +91,16 @@ private fun CrossMacroApp() {
                             Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(modifier = Modifier.weight(1f), enabled = !playing, onClick = {
-                                    if (!recording) { Recorder.start(); recording = true; status = "Rekam interaksi UI yang didukung" }
+                                    if (!recording && MacroAccessibilityService.instance == null) { status = "Perekaman memerlukan Accessibility"; openAccessibilitySettings(context) }
+                                    else if (!recording) { Recorder.start(); recording = true; status = "Rekam interaksi UI yang didukung" }
                                     else { Recorder.stop(); recording = false; steps = Recorder.steps; status = "Perekaman selesai: ${steps.size} langkah" }
                                 }) { Icon(if (recording) Icons.Default.Stop else Icons.Default.FiberManualRecord, null); Spacer(Modifier.width(6.dp)); Text(if (recording) "Stop" else "Rekam") }
                                 OutlinedButton(modifier = Modifier.weight(1f), enabled = !recording && !playing && steps.isNotEmpty(), onClick = {
                                     playing = true
                                     scope.launch {
                                         val active = MacroAccessibilityService.instance
-                                        if (backend != "Shizuku" && active == null && !ShizukuBridge.hasPermission()) { status = "Aktifkan Accessibility atau Shizuku"; playing = false; return@launch }
+                                        if (backend == "Shizuku" && !ShizukuBridge.hasPermission()) { status = "Shizuku belum siap"; playing = false; handleShizuku(context); return@launch }
+                                        if (backend != "Shizuku" && active == null && (backend == "Accessibility" || !ShizukuBridge.hasPermission())) { status = "Aktifkan Accessibility atau Shizuku"; playing = false; openAccessibilitySettings(context); return@launch }
                                         status = "Menjalankan macro…"
                                         kotlin.repeat(repeatCount) {
                                             for (step in steps) {
@@ -108,8 +132,8 @@ private fun CrossMacroApp() {
                 }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StatusCard("Accessibility", if (serviceEnabled.value) "Aktif" else "Belum aktif", serviceEnabled.value, Modifier.weight(1f))
-                        StatusCard("Shizuku", if (shizukuReady.value) "Terhubung" else "Tidak siap", shizukuReady.value, Modifier.weight(1f))
+                        StatusCard("Accessibility", if (serviceEnabled.value) "Aktif" else "Belum aktif", serviceEnabled.value, Modifier.weight(1f)) { openAccessibilitySettings(context) }
+                        StatusCard("Shizuku", if (shizukuReady.value) "Terhubung" else "Tidak siap", shizukuReady.value, Modifier.weight(1f)) { handleShizuku(context) }
                     }
                 }
                 item { Text("Langkah macro", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
@@ -138,17 +162,19 @@ private fun CrossMacroApp() {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Metode kontrol")
                 listOf("Otomatis", "Accessibility", "Shizuku").forEach { value -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(selected = backend == value, onClick = { backend = value }); Text(value) } }
-                OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, modifier = Modifier.fillMaxWidth()) { Text("Aktifkan Accessibility Service") }
-                OutlinedButton(onClick = { ShizukuBridge.requestPermission(); ShizukuBridge.bind(context); shizukuReady.value = ShizukuBridge.hasPermission() }, modifier = Modifier.fillMaxWidth()) { Text("Minta izin Shizuku") }
+                OutlinedButton(onClick = { openAccessibilitySettings(context) }, modifier = Modifier.fillMaxWidth()) { Text("Aktifkan Accessibility Service") }
+                OutlinedButton(onClick = { handleShizuku(context) }, modifier = Modifier.fillMaxWidth()) { Text("Hubungkan Shizuku") }
+                OutlinedButton(onClick = { openShizukuApp(context) }, modifier = Modifier.fillMaxWidth()) { Text("Buka aplikasi Shizuku") }
                 OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }, modifier = Modifier.fillMaxWidth()) { Text("Info aplikasi") }
                 Text("Shizuku harus sudah terpasang dan berjalan. Izin diminta secara eksplisit.", style = MaterialTheme.typography.bodySmall)
             }
-        }, confirmButton = { TextButton(onClick = { serviceEnabled.value = isAccessibilityEnabled(context); shizukuReady.value = ShizukuBridge.hasPermission(); ShizukuBridge.bind(context); showSettings = false }) { Text("Selesai") } })
+        }, confirmButton = { TextButton(onClick = { refreshStatus(); showSettings = false }) { Text("Selesai") } })
     }
 }
 
-@Composable private fun StatusCard(title: String, value: String, ok: Boolean, modifier: Modifier = Modifier) {
-    Card(modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) { Column(Modifier.padding(14.dp)) { Text(title, style = MaterialTheme.typography.labelMedium); Text(value, fontWeight = FontWeight.SemiBold, color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) } }
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun StatusCard(title: String, value: String, ok: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Card(onClick, modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) { Column(Modifier.padding(14.dp)) { Text(title, style = MaterialTheme.typography.labelMedium); Text(value, fontWeight = FontWeight.SemiBold, color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant); Text("Ketuk untuk membuka", style = MaterialTheme.typography.labelSmall) } }
 }
 
 private fun isAccessibilityEnabled(context: Context): Boolean {

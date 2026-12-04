@@ -15,6 +15,7 @@ class MacroAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!Recorder.recording || event == null) return
+        if (event.packageName?.toString() == packageName) return
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
                 val r = android.graphics.Rect()
