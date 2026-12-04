@@ -92,7 +92,7 @@ private fun CrossMacroApp(resumeCount: Int, leave: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("CrossMacro 0.3.0", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("CrossMacro 0.3.1", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     TextButton(onClick = { showSettings = true }) { Text("⚙ Pengaturan") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

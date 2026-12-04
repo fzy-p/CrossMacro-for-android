@@ -17,6 +17,7 @@ class ShellUserService : IShellService.Stub() {
 
     private var captures = emptyList<Capture>()
     private var captured = ""
+    private var captureStart = 0L
     private val gesture = StringBuilder()
     @Volatile private var cancelled = false
 
@@ -45,6 +46,8 @@ class ShellUserService : IShellService.Stub() {
             thread.start()
             Capture(process, thread, parser)
         }
+        // /dev/input timestamps use the wall clock.
+        captureStart = System.currentTimeMillis()
         Thread.sleep(60)
         if (captures.none { it.thread.isAlive }) "Layar sentuh tidak bisa dibaca" else ""
     } catch (e: Exception) { e.message ?: "Gagal membaca layar sentuh" }
@@ -59,7 +62,8 @@ class ShellUserService : IShellService.Stub() {
     @Synchronized override fun stopCapture(): Int {
         val active = captures
         stopProcesses()
-        captured = Touch.encode(active.flatMap { it.parser.result() })
+        captured = Touch.encode(active.flatMap { it.parser.result() }
+            .map { finger -> finger.map { it.copy(t = (it.t - captureStart).coerceAtLeast(0)) } })
         return captured.length
     }
 

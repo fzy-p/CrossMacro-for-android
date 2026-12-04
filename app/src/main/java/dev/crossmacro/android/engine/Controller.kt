@@ -166,7 +166,9 @@ object Controller {
         val newJob = scope.launch(start = CoroutineStart.LAZY) {
             delay(startDelay)
             for (round in 1..times) {
-                for (step in macroSteps) {
+                val exact = backend != "Accessibility" && ShizukuBridge.hasPermission()
+                for (step in if (exact) Touch.merge(macroSteps) else macroSteps) {
+                    delay(step.leadMs)
                     perform(app, step)
                     // Multi-touch recordings keep their exact timing.
                     delay(if (step.type == StepType.TOUCH) step.delayMs.coerceAtLeast(1) else step.delayMs.coerceAtLeast(60))

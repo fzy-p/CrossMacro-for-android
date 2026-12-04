@@ -35,9 +35,32 @@ object Touch {
                 StepType.TOUCH,
                 touch = encode(group.map { f -> f.map { it.copy(t = it.t - start) } }),
                 durationMs = (stop - start).coerceAtLeast(1),
-                delayMs = if (next == null) 250 else next - stop
+                delayMs = if (next == null) 250 else next - stop,
+                // Wait between pressing Record and the first touch.
+                leadMs = if (index == 0) start.coerceAtLeast(0) else 0
             )
         }
+    }
+
+    /** Joins consecutive touch steps onto one timeline, so playback delays cannot pile up between them. */
+    fun merge(steps: List<MacroStep>): List<MacroStep> {
+        val result = mutableListOf<MacroStep>()
+        var index = 0
+        while (index < steps.size) {
+            if (steps[index].type != StepType.TOUCH) { result.add(steps[index++]); continue }
+            val fingers = mutableListOf<Finger>()
+            var clock = 0L
+            var last = steps[index]
+            while (index < steps.size && steps[index].type == StepType.TOUCH) {
+                last = steps[index++]
+                clock += last.leadMs
+                decode(last.touch).forEach { f -> fingers.add(f.map { it.copy(t = it.t + clock) }) }
+                clock += last.durationMs
+                if (index < steps.size && steps[index].type == StepType.TOUCH) clock += last.delayMs
+            }
+            result.add(MacroStep(StepType.TOUCH, touch = encode(fingers), durationMs = clock, delayMs = last.delayMs))
+        }
+        return result
     }
 
     /** Raw capture uses 0..SCALE in the panel's natural orientation. [rotation] is 0..3 (Surface.ROTATION_*). */

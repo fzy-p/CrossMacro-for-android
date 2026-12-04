@@ -67,6 +67,19 @@ add device 2: /dev/input/event3
         assertEquals(0L, Touch.decode(steps[1].touch)[0].first().t)
     }
 
+    @Test fun mergedPlaybackKeepsTheRecordedTimeline() {
+        val original = listOf(
+            listOf(Point(700, 1, 1), Point(900, 2, 2)),
+            listOf(Point(1500, 3, 3), Point(1600, 3, 3)),
+            listOf(Point(4000, 4, 4), Point(4200, 5, 5))
+        )
+        val steps = Touch.toSteps(original)
+        assertEquals(700L, steps[0].leadMs)
+        val merged = Touch.merge(steps)
+        assertEquals(1, merged.size)
+        assertEquals(original, Touch.decode(merged[0].touch))
+    }
+
     @Test fun scheduleProducesConsistentPointerSequence() {
         val frames = Touch.schedule(listOf(
             listOf(Point(0, 1, 1), Point(300, 2, 2)),
