@@ -33,7 +33,7 @@ object ShizukuBridge {
             .daemon(false)
             .processNameSuffix("crossmacro")
             .debuggable(false)
-            .version(2)
+            .version(3)
         Shizuku.bindUserService(args, connection)
         bound = true
     }
@@ -45,6 +45,12 @@ object ShizukuBridge {
     }
     suspend fun keyEvent(context: Context, keyCode: Int): Result<String> = withContext(Dispatchers.IO) {
         runCatching { requireRemote(context).keyEvent(keyCode).also { check(it.startsWith("exit=0")) { it } } }
+    }
+    suspend fun swipe(context: Context, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): Result<String> = withContext(Dispatchers.IO) {
+        runCatching { requireRemote(context).swipe(x1, y1, x2, y2, durationMs).also { check(it.startsWith("exit=0")) { it } } }
+    }
+    suspend fun expandNotifications(context: Context): Result<String> = withContext(Dispatchers.IO) {
+        runCatching { requireRemote(context).expandNotifications().also { check(it.startsWith("exit=0")) { it } } }
     }
     private suspend fun requireRemote(context: Context): IShellService {
         check(hasPermission()) { "Shizuku belum diberi izin" }

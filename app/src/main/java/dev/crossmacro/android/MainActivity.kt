@@ -1,5 +1,7 @@
 package dev.crossmacro.android
 
+import android.accessibilityservice.AccessibilityService
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -26,6 +28,7 @@ import dev.crossmacro.android.data.*
 import dev.crossmacro.android.engine.*
 import dev.crossmacro.android.service.MacroAccessibilityService
 import dev.crossmacro.android.shizuku.ShizukuBridge
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
@@ -41,7 +44,7 @@ class MainActivity : ComponentActivity() {
 private fun CrossMacroApp(resumeCount: Int) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var recording by remember { mutableStateOf(false) }
+    var recording by remember { mutableStateOf(Recorder.recording) }
     var playing by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(MacroStore.load(context)) }
     var steps by remember { mutableStateOf(Recorder.steps.ifEmpty { saved?.steps.orEmpty() }) }
@@ -57,7 +60,10 @@ private fun CrossMacroApp(resumeCount: Int) {
         shizukuReady.value = ShizukuBridge.hasPermission()
         if (shizukuReady.value) runCatching { ShizukuBridge.bind(context) }
     }
-    LaunchedEffect(resumeCount) { refreshStatus() }
+    LaunchedEffect(resumeCount) {
+        refreshStatus()
+        if (recording && !Recorder.recording) { recording = false; steps = Recorder.steps; status = "Perekaman selesai: ${steps.size} langkah" }
+    }
     DisposableEffect(Unit) {
         val received = Shizuku.OnBinderReceivedListener { refreshStatus() }
         val dead = Shizuku.OnBinderDeadListener { refreshStatus() }
@@ -82,7 +88,7 @@ private fun CrossMacroApp(resumeCount: Int) {
     }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = androidx.compose.ui.graphics.Color(0xFF8AB4F8), secondary = androidx.compose.ui.graphics.Color(0xFF80CBC4))) {
-        Scaffold(topBar = { TopAppBar(title = { Column { Text("CrossMacro", fontWeight = FontWeight.Bold); Text("Android • v0.1.1", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }, actions = { IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Pengaturan") } }) }) { padding ->
+        Scaffold(topBar = { TopAppBar(title = { Column { Text("CrossMacro", fontWeight = FontWeight.Bold); Text("Android • v0.1.2", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }, actions = { IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Pengaturan") } }) }) { padding ->
             LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 28.dp)) {
                 item {
                     Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
@@ -91,24 +97,34 @@ private fun CrossMacroApp(resumeCount: Int) {
                             Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(modifier = Modifier.weight(1f), enabled = !playing, onClick = {
-                                    if (!recording && MacroAccessibilityService.instance == null) { status = "Perekaman memerlukan Accessibility"; openAccessibilitySettings(context) }
-                                    else if (!recording) { Recorder.start(); recording = true; status = "Rekam interaksi UI yang didukung" }
-                                    else { Recorder.stop(); recording = false; steps = Recorder.steps; status = "Perekaman selesai: ${steps.size} langkah" }
+                                    val service = MacroAccessibilityService.instance
+                                    if (recording) { Recorder.stop(); service?.hideOverlays(); recording = false; steps = Recorder.steps; status = "Perekaman selesai: ${steps.size} langkah" }
+                                    else if (service == null) { status = "Perekaman memerlukan Accessibility"; openAccessibilitySettings(context) }
+                                    else { service.startRecording(); recording = true; status = "Merekam. Tekan tombol Stop mengambang untuk selesai"; (context as? Activity)?.moveTaskToBack(true) }
                                 }) { Icon(if (recording) Icons.Default.Stop else Icons.Default.FiberManualRecord, null); Spacer(Modifier.width(6.dp)); Text(if (recording) "Stop" else "Rekam") }
                                 OutlinedButton(modifier = Modifier.weight(1f), enabled = !recording && !playing && steps.isNotEmpty(), onClick = {
                                     playing = true
-                                    scope.launch {
+                                    val job = scope.launch(start = CoroutineStart.LAZY) {
                                         val active = MacroAccessibilityService.instance
                                         if (backend == "Shizuku" && !ShizukuBridge.hasPermission()) { status = "Shizuku belum siap"; playing = false; handleShizuku(context); return@launch }
                                         if (backend != "Shizuku" && active == null && (backend == "Accessibility" || !ShizukuBridge.hasPermission())) { status = "Aktifkan Accessibility atau Shizuku"; playing = false; openAccessibilitySettings(context); return@launch }
                                         status = "Menjalankan macro…"
+                                        // Leave our own screen so gestures reach the home screen or target app.
+                                        (context as? Activity)?.moveTaskToBack(true)
+                                        delay(1000)
                                         kotlin.repeat(repeatCount) {
                                             for (step in steps) {
                                                 when (step.type) {
-                                                    StepType.TAP -> {
-                                                        val usedShizuku = backend == "Shizuku" || (backend == "Otomatis" && active == null)
-                                                        if (usedShizuku) ShizukuBridge.tap(context, step.x, step.y).onFailure { status = it.message ?: "Shizuku gagal" }
-                                                        else active?.tap(step.x, step.y)
+                                                    StepType.TAP, StepType.SWIPE -> {
+                                                        if (backend == "Shizuku" || (backend == "Otomatis" && active == null)) {
+                                                            val endX = if (step.type == StepType.SWIPE) step.x2 else step.x
+                                                            val endY = if (step.type == StepType.SWIPE) step.y2 else step.y
+                                                            ShizukuBridge.swipe(context, step.x, step.y, endX, endY, step.durationMs.toInt()).onFailure { status = it.message ?: "Shizuku gagal" }
+                                                        } else { active?.gesture(step); delay(step.durationMs) }
+                                                    }
+                                                    StepType.NOTIFICATIONS -> {
+                                                        if (backend != "Shizuku" && active != null) active.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+                                                        else ShizukuBridge.expandNotifications(context).onFailure { status = "Gagal membuka panel: ${it.message}" }
                                                     }
                                                     StepType.TEXT -> {
                                                         val done = if (backend != "Shizuku") active?.setFocusedText(step.value) == true else false
@@ -123,8 +139,15 @@ private fun CrossMacroApp(resumeCount: Int) {
                                                 delay(step.delayMs.coerceAtLeast(120))
                                             }
                                         }
-                                        playing = false; status = "Playback selesai"
+                                        status = "Playback selesai"
                                     }
+                                    job.invokeOnCompletion { cause ->
+                                        playing = false
+                                        if (cause != null) status = "Playback dihentikan"
+                                        MacroAccessibilityService.instance?.hideOverlays()
+                                    }
+                                    MacroAccessibilityService.instance?.showStop { job.cancel() }
+                                    job.start()
                                 }) { Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Putar") }
                             }
                         }
@@ -139,7 +162,7 @@ private fun CrossMacroApp(resumeCount: Int) {
                 item { Text("Langkah macro", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
                 if (steps.isEmpty()) item { Text("Belum ada langkah. Mulai rekam, lalu lakukan interaksi pada aplikasi lain.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 itemsIndexed(steps) { index, step ->
-                    ListItem(leadingContent = { Icon(when(step.type) { StepType.TAP -> Icons.Default.TouchApp; StepType.TEXT, StepType.KEY -> Icons.Default.Keyboard; StepType.WAIT -> Icons.Default.Timer; else -> Icons.Default.Info }, null) }, headlineContent = { Text("${index + 1}. ${step.type}") }, supportingContent = { Text(when(step.type) { StepType.TAP -> "Posisi ${step.x}, ${step.y}"; StepType.TEXT -> step.value.take(80); StepType.KEY -> "KeyCode ${step.keyCode}"; StepType.WAIT -> "${step.delayMs} ms"; else -> step.type.name }) }, trailingContent = { IconButton(onClick = { steps = steps.toMutableList().also { it.removeAt(index) } }) { Icon(Icons.Default.DeleteOutline, "Hapus") } })
+                    ListItem(leadingContent = { Icon(when(step.type) { StepType.TAP, StepType.SWIPE -> Icons.Default.TouchApp; StepType.TEXT, StepType.KEY -> Icons.Default.Keyboard; StepType.WAIT -> Icons.Default.Timer; else -> Icons.Default.Info }, null) }, headlineContent = { Text("${index + 1}. ${step.type}") }, supportingContent = { Text(when(step.type) { StepType.TAP -> "Posisi ${step.x}, ${step.y} (${step.durationMs} ms)"; StepType.SWIPE -> "${step.x}, ${step.y} → ${step.x2}, ${step.y2}"; StepType.NOTIFICATIONS -> "Buka panel notifikasi"; StepType.TEXT -> step.value.take(80); StepType.KEY -> "KeyCode ${step.keyCode}"; StepType.WAIT -> "${step.delayMs} ms"; else -> step.type.name }) }, trailingContent = { IconButton(onClick = { steps = steps.toMutableList().also { it.removeAt(index) } }) { Icon(Icons.Default.DeleteOutline, "Hapus") } })
                     HorizontalDivider()
                 }
                 item {
@@ -155,7 +178,7 @@ private fun CrossMacroApp(resumeCount: Int) {
                     }
                 }
                 item { Text("Backend: $backend", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                item { Text("Catatan: perekaman saat ini menangkap event klik komponen dan perubahan teks yang dilaporkan Android. Ini bukan perekam sentuhan mentah universal.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                item { Text("Catatan: ketukan, tahan, usapan satu jari, dan usap dari tepi atas direkam. Cubit dan gestur banyak jari belum didukung.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
         if (showSettings) AlertDialog(onDismissRequest = { showSettings = false }, title = { Text("Pengaturan & izin") }, text = {

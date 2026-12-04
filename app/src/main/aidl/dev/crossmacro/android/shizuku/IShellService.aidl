@@ -4,4 +4,6 @@ interface IShellService {
     String tap(int x, int y) = 1;
     String text(String value) = 2;
     String keyEvent(int keyCode) = 3;
+    String swipe(int x1, int y1, int x2, int y2, int durationMs) = 4;
+    String expandNotifications() = 5;
 }

@@ -2,44 +2,59 @@ package dev.crossmacro.android.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Intent
 import android.graphics.Path
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import dev.crossmacro.android.MainActivity
+import dev.crossmacro.android.data.MacroStep
+import dev.crossmacro.android.data.StepType
 import dev.crossmacro.android.engine.Recorder
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 class MacroAccessibilityService : AccessibilityService() {
-    override fun onServiceConnected() { instance = this }
+    private var overlays: Overlays? = null
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (!Recorder.recording || event == null) return
-        if (event.packageName?.toString() == packageName) return
-        when (event.eventType) {
-            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
-                val r = android.graphics.Rect()
-                event.source?.getBoundsInScreen(r)
-                if (!r.isEmpty) Recorder.addTap(r.centerX(), r.centerY())
-            }
-            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
-                val text = event.text?.joinToString("") ?: ""
-                Recorder.addText(text)
-            }
+    override fun onServiceConnected() { instance = this; overlays = Overlays(this) }
+
+    // Touches are captured by the overlay, so UI events are not recorded (that would duplicate steps).
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+
+    override fun onUnbind(intent: Intent?): Boolean { release(); return super.onUnbind(intent) }
+    override fun onDestroy() { release(); super.onDestroy() }
+    private fun release() { Recorder.stop(); overlays?.hide(); overlays = null; instance = null }
+
+    fun startRecording() {
+        Recorder.start()
+        overlays?.showCapture()
+        overlays?.showStop("■ Stop") {
+            Recorder.stop()
+            overlays?.hide()
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         }
     }
+
+    fun showStop(onStop: () -> Unit) { overlays?.showStop("■ Stop", onStop) }
+    fun hideOverlays() { overlays?.hide() }
 
     override fun onInterrupt() = Unit
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        if (Recorder.recording && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) Recorder.addKey(event.keyCode)
+        if (Recorder.recording && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) Recorder.add(MacroStep(StepType.KEY, keyCode = event.keyCode))
         return false
     }
 
-    fun tap(x: Int, y: Int, duration: Long = 70): Boolean {
-        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
-        val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, duration)).build()
-        return dispatchGesture(gesture, null, null)
+    /** Performs a recorded tap, long press or swipe. */
+    fun gesture(step: MacroStep, onDone: () -> Unit = {}): Boolean {
+        val path = Path().apply {
+            moveTo(step.x.toFloat(), step.y.toFloat())
+            if (step.type == StepType.SWIPE) lineTo(step.x2.toFloat(), step.y2.toFloat())
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0, step.durationMs.coerceIn(1, 10_000))
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) = onDone()
+            override fun onCancelled(gestureDescription: GestureDescription?) = onDone()
+        }, null)
     }
 
     fun setFocusedText(text: String): Boolean {

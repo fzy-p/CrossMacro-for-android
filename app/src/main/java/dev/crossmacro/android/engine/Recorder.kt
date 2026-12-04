@@ -1,5 +1,6 @@
 package dev.crossmacro.android.engine
 
+import android.os.SystemClock
 import dev.crossmacro.android.data.MacroStep
 import dev.crossmacro.android.data.StepType
 import java.util.concurrent.CopyOnWriteArrayList
@@ -8,10 +9,19 @@ object Recorder {
     @Volatile var recording: Boolean = false
         private set
     private val mutableSteps = CopyOnWriteArrayList<MacroStep>()
+    private var lastEnd = 0L
     val steps: List<MacroStep> get() = mutableSteps.toList()
-    fun start() { mutableSteps.clear(); recording = true }
+    fun start() { mutableSteps.clear(); lastEnd = 0L; recording = true }
     fun stop() { recording = false }
-    fun addTap(x: Int, y: Int) { if (recording) mutableSteps.add(MacroStep(StepType.TAP, x, y)) }
-    fun addText(text: String) { if (recording && text.isNotBlank()) mutableSteps.add(MacroStep(StepType.TEXT, value = text)) }
-    fun addKey(keyCode: Int) { if (recording) mutableSteps.add(MacroStep(StepType.KEY, keyCode = keyCode)) }
+
+    /** Adds a step; the pause since the previous one is stored as that previous step's delay. */
+    fun add(step: MacroStep, startedAt: Long = SystemClock.uptimeMillis()) {
+        if (!recording) return
+        if (mutableSteps.isNotEmpty()) {
+            val i = mutableSteps.lastIndex
+            mutableSteps[i] = mutableSteps[i].copy(delayMs = (startedAt - lastEnd).coerceIn(120, 60_000))
+        }
+        mutableSteps.add(step)
+        lastEnd = startedAt + if (step.type == StepType.KEY) 0 else step.durationMs
+    }
 }
