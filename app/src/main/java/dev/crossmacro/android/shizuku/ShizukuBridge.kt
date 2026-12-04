@@ -4,7 +4,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
 import android.os.IBinder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
@@ -33,7 +36,7 @@ object ShizukuBridge {
             .daemon(false)
             .processNameSuffix("crossmacro")
             .debuggable(false)
-            .version(3)
+            .version(4)
         Shizuku.bindUserService(args, connection)
         bound = true
     }
@@ -51,6 +54,30 @@ object ShizukuBridge {
     }
     suspend fun expandNotifications(context: Context): Result<String> = withContext(Dispatchers.IO) {
         runCatching { requireRemote(context).expandNotifications().also { check(it.startsWith("exit=0")) { it } } }
+    }
+    suspend fun startCapture(context: Context): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching { requireRemote(context).startCapture().let { check(it.isEmpty()) { it } } }
+    }
+    suspend fun stopCapture(context: Context): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val service = requireRemote(context)
+            val length = service.stopCapture()
+            buildString { while (this.length < length) append(service.readCapture(this.length)) }
+        }
+    }
+    /** Blocks until the gesture ends; cancelling the coroutine stops it. */
+    suspend fun playGesture(context: Context, touch: String): Result<Unit> {
+        val service = runCatching { requireRemote(context) }.getOrElse { return Result.failure(it) }
+        return coroutineScope {
+            val call = async(Dispatchers.IO) {
+                runCatching {
+                    service.clearGesture()
+                    touch.chunked(100_000).forEach(service::appendGesture)
+                    service.playGesture().let { check(it.isEmpty()) { it } }
+                }
+            }
+            try { call.await() } catch (e: CancellationException) { runCatching { service.cancelGesture() }; throw e }
+        }
     }
     private suspend fun requireRemote(context: Context): IShellService {
         check(hasPermission()) { "Shizuku belum diberi izin" }

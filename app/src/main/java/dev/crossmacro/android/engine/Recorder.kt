@@ -2,7 +2,6 @@ package dev.crossmacro.android.engine
 
 import android.os.SystemClock
 import dev.crossmacro.android.data.MacroStep
-import dev.crossmacro.android.data.StepType
 import java.util.concurrent.CopyOnWriteArrayList
 
 object Recorder {
@@ -22,6 +21,6 @@ object Recorder {
             mutableSteps[i] = mutableSteps[i].copy(delayMs = (startedAt - lastEnd).coerceIn(120, 60_000))
         }
         mutableSteps.add(step)
-        lastEnd = startedAt + if (step.type == StepType.KEY) 0 else step.durationMs
+        lastEnd = startedAt + step.durationMs
     }
 }

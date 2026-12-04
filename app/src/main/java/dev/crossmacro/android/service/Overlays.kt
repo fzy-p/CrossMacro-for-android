@@ -3,11 +3,11 @@ package dev.crossmacro.android.service
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -15,12 +15,13 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
 import dev.crossmacro.android.data.MacroStep
+import dev.crossmacro.android.data.Point
 import dev.crossmacro.android.data.StepType
+import dev.crossmacro.android.data.Touch
 import dev.crossmacro.android.engine.Controller
 import dev.crossmacro.android.engine.MacroStore
 import dev.crossmacro.android.engine.Recorder
 import kotlin.math.abs
-import kotlin.math.hypot
 
 /**
  * Full-screen capture layer plus a floating Stop button.
@@ -42,17 +43,36 @@ class Overlays(private val service: MacroAccessibilityService) {
         if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
     }
 
+    /** Fallback without Shizuku: holds touches until all fingers lift, then performs them underneath. */
     fun showCapture() {
         hide()
-        var downX = 0f
-        var downY = 0f
+        val fingers = LinkedHashMap<Int, MutableList<Point>>()
+        var done = mutableListOf<List<Point>>()
         var downAt = 0L
         val view = View(service).apply {
-            background = GradientDrawable().apply { setColor(Color.argb(12, 255, 0, 0)); setStroke(6, Color.RED) }
+            // Border only: no full-screen tint to blend over the game.
+            background = GradientDrawable().apply { setStroke(4, Color.RED) }
             setOnTouchListener { _, event ->
+                val offsetX = event.rawX - event.x
+                val offsetY = event.rawY - event.y
+                val now = event.eventTime
+                fun add(index: Int) {
+                    fingers[event.getPointerId(index)]?.add(Point(now - downAt,
+                        (event.getX(index) + offsetX).toInt().coerceAtLeast(0), (event.getY(index) + offsetY).toInt().coerceAtLeast(0)))
+                }
                 when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { downX = event.rawX; downY = event.rawY; downAt = SystemClock.uptimeMillis() }
-                    MotionEvent.ACTION_UP -> record(downX, downY, event.rawX, event.rawY, downAt)
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                        if (event.actionMasked == MotionEvent.ACTION_DOWN) { fingers.clear(); done = mutableListOf(); downAt = now }
+                        fingers[event.getPointerId(event.actionIndex)] = mutableListOf()
+                        add(event.actionIndex)
+                    }
+                    MotionEvent.ACTION_MOVE -> for (i in 0 until event.pointerCount) add(i)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                        add(event.actionIndex)
+                        fingers.remove(event.getPointerId(event.actionIndex))?.let { done.add(it) }
+                        if (event.actionMasked == MotionEvent.ACTION_UP) record(done, downAt)
+                    }
+                    MotionEvent.ACTION_CANCEL -> fingers.clear()
                 }
                 true
             }
@@ -61,17 +81,12 @@ class Overlays(private val service: MacroAccessibilityService) {
         capture = view
     }
 
-    private fun record(x1: Float, y1: Float, x2: Float, y2: Float, startedAt: Long) {
+    private fun record(fingers: List<List<Point>>, startedAt: Long) {
         val density = service.resources.displayMetrics.density
-        val duration = (SystemClock.uptimeMillis() - startedAt).coerceIn(50, 10_000)
-        val moved = hypot(x2 - x1, y2 - y1) > 16 * density
-        val type = when {
-            y1 < 40 * density && y2 - y1 > 80 * density -> StepType.NOTIFICATIONS
-            moved -> StepType.SWIPE
-            else -> StepType.TAP
-        }
-        val step = MacroStep(type, x1.toInt().coerceAtLeast(0), y1.toInt().coerceAtLeast(0),
-            x2 = x2.toInt().coerceAtLeast(0), y2 = y2.toInt().coerceAtLeast(0), durationMs = duration)
+        val single = fingers.singleOrNull()
+        val pullDown = single != null && single.first().y < 40 * density && single.last().y - single.first().y > 80 * density
+        val step = if (pullDown) MacroStep(StepType.NOTIFICATIONS, durationMs = single!!.last().t.coerceAtLeast(50))
+        else Touch.toSteps(fingers).first()
         Recorder.add(step, startedAt)
         forward(step)
     }
@@ -85,10 +100,16 @@ class Overlays(private val service: MacroAccessibilityService) {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
                 handler.postDelayed(restore, 400)
             } else {
-                val sent = service.gesture(step) { handler.removeCallbacks(restore); handler.postDelayed(restore, 50) }
+                val sent = service.gesture(step) { handler.removeCallbacks(restore); handler.postDelayed(restore, 30) }
                 handler.postDelayed(restore, if (sent) step.durationMs + 1000 else 0)
             }
-        }, 50)
+        }, 32)
+    }
+
+    fun stopBounds(): Rect? = stopButton?.let { view ->
+        val at = IntArray(2)
+        view.getLocationOnScreen(at)
+        Rect(at[0], at[1], at[0] + view.width, at[1] + view.height)
     }
 
     private fun setTouchable(touchable: Boolean) {

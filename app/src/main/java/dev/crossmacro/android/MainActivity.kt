@@ -92,7 +92,7 @@ private fun CrossMacroApp(resumeCount: Int, leave: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("CrossMacro 0.2.0", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("CrossMacro 0.3.0", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     TextButton(onClick = { showSettings = true }) { Text("⚙ Pengaturan") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -131,7 +131,7 @@ private fun CrossMacroApp(resumeCount: Int, leave: () -> Unit) {
                     OutlinedButton(onClick = { exporter.launch("${Controller.name.ifBlank { "macro" }}.json") }, enabled = Controller.steps.isNotEmpty(), modifier = Modifier.weight(1f)) { Text("Ekspor") }
                     OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/*")) }, modifier = Modifier.weight(1f)) { Text("Impor") }
                 }
-                Text("Ketukan, tahan, usapan satu jari, dan usap dari tepi atas direkam. Gestur banyak jari belum didukung.", style = MaterialTheme.typography.bodySmall)
+                Text("Dengan Shizuku: banyak jari, direkam tanpa jeda. Tanpa Shizuku: layar ditahan sampai jari diangkat. Jangan putar layar saat merekam.", style = MaterialTheme.typography.bodySmall)
             }
         }
         if (showSettings) AlertDialog(
@@ -228,6 +228,7 @@ private fun SavedPanel() {
 }
 
 private fun describe(step: MacroStep) = when (step.type) {
+    StepType.TOUCH -> "Sentuh ${Touch.decode(step.touch).size} jari (${step.durationMs} ms)"
     StepType.TAP -> "Ketuk ${step.x}, ${step.y} (${step.durationMs} ms)"
     StepType.SWIPE -> "Usap ${step.x}, ${step.y} → ${step.x2}, ${step.y2}"
     StepType.NOTIFICATIONS -> "Buka panel notifikasi"

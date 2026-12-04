@@ -6,4 +6,11 @@ interface IShellService {
     String keyEvent(int keyCode) = 3;
     String swipe(int x1, int y1, int x2, int y2, int durationMs) = 4;
     String expandNotifications() = 5;
+    String startCapture() = 6;
+    int stopCapture() = 7;
+    String readCapture(int offset) = 8;
+    void clearGesture() = 9;
+    void appendGesture(String chunk) = 10;
+    String playGesture() = 11;
+    oneway void cancelGesture() = 12;
 }

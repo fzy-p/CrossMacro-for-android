@@ -2,6 +2,8 @@ package dev.crossmacro.android.engine
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,31 +81,82 @@ object Controller {
         status = "Diimpor. Tekan Simpan untuk menyimpannya"
     }
 
+    private var rawCapture = false
+    private var appContext: Context? = null
+    private var busy = false
+
     /** Returns false when Accessibility is not available. */
     fun startRecording(): Boolean {
         val service = MacroAccessibilityService.instance ?: run { status = "Perekaman memerlukan Accessibility"; return false }
-        if (playing || recording) return true
+        if (playing || recording || busy) return true
+        val app = service.applicationContext
+        appContext = app
         selectedId = 0; name = "Macro ${saved.size + 1}"; steps = emptyList()
         recording = true
-        status = "Merekam. Tekan tombol Stop mengambang untuk selesai"
-        service.startRecording()
+        rawCapture = false
+        status = "Menyiapkan perekaman…"
+        busy = true
+        scope.launch {
+            var problem = ""
+            if (backend != "Accessibility" && ShizukuBridge.hasPermission()) {
+                ShizukuBridge.startCapture(app).onSuccess { rawCapture = true }.onFailure { problem = it.message.orEmpty() }
+            }
+            busy = false
+            val current = MacroAccessibilityService.instance
+            if (!recording || current == null) { if (rawCapture) ShizukuBridge.stopCapture(app); recording = false; return@launch }
+            current.startRecording(capture = !rawCapture)
+            status = if (rawCapture) "Merekam langsung (Shizuku). Tekan Stop mengambang untuk selesai"
+                else "Merekam mode biasa, ada jeda. Aktifkan Shizuku untuk rekam tanpa jeda"
+            if (!rawCapture) Toast.makeText(app, if (problem.isEmpty()) status else "$status ($problem)", Toast.LENGTH_LONG).show()
+        }
         return true
     }
 
     fun stopRecording() {
         if (!recording) return
+        val service = MacroAccessibilityService.instance
+        // Read these while the game is still on screen.
+        val stopArea = service?.stopButtonBounds()
+        val screen = appContext?.let(::screenInfo)
         Recorder.stop()
         recording = false
-        steps = Recorder.steps
-        status = "Perekaman selesai: ${steps.size} langkah"
-        MacroAccessibilityService.instance?.showIdle()
+        service?.showIdle()
+        val app = appContext
+        if (!rawCapture || app == null || screen == null) {
+            steps = Recorder.steps
+            status = "Perekaman selesai: ${steps.size} langkah"
+            return
+        }
+        rawCapture = false
+        busy = true
+        status = "Memproses rekaman…"
+        scope.launch {
+            ShizukuBridge.stopCapture(app).mapCatching { raw ->
+                val (rotation, width, height) = screen
+                val fingers = Touch.decode(raw).map { finger ->
+                    finger.map { p -> Touch.toScreen(p.x, p.y, rotation, width, height).let { Point(p.t, it.first, it.second) } }
+                }.filterNot { stopArea?.contains(it.first().x, it.first().y) == true }
+                Touch.toSteps(fingers)
+            }.onSuccess { steps = it; status = "Perekaman selesai: ${it.size} langkah" }
+                .onFailure { status = "Rekaman gagal: ${it.message}" }
+            busy = false
+        }
+    }
+
+    /** Rotation plus the display size in its natural orientation. */
+    @Suppress("DEPRECATION")
+    private fun screenInfo(context: Context): Triple<Int, Int, Int> {
+        val display = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val size = android.graphics.Point().also(display::getRealSize)
+        val turned = display.rotation % 2 == 1
+        return Triple(display.rotation, if (turned) size.y else size.x, if (turned) size.x else size.y)
     }
 
     fun stopPlayback() { job?.cancel() }
 
     /** [startDelay] covers only the time our own screen or popup needs to get out of the way. */
     fun play(context: Context, startDelay: Long) {
-        if (playing || recording || steps.isEmpty()) return
+        if (playing || recording || busy || steps.isEmpty()) return
         val app = context.applicationContext
         val macroSteps = steps
         val times = repeatCount
@@ -115,7 +168,8 @@ object Controller {
             for (round in 1..times) {
                 for (step in macroSteps) {
                     perform(app, step)
-                    delay(step.delayMs.coerceAtLeast(60))
+                    // Multi-touch recordings keep their exact timing.
+                    delay(if (step.type == StepType.TOUCH) step.delayMs.coerceAtLeast(1) else step.delayMs.coerceAtLeast(60))
                 }
                 if (round < times && gap > 0) waitWithCountdown(gap, round, times)
             }
@@ -159,6 +213,12 @@ object Controller {
         if (active == null && !shizuku) fail(context, "Aktifkan Accessibility atau Shizuku")
         fun Result<String>.orFail() { exceptionOrNull()?.let { fail(context, "Shizuku gagal: ${it.message}") } }
         when (step.type) {
+            StepType.TOUCH -> if (shizuku) {
+                ShizukuBridge.playGesture(context, step.touch).exceptionOrNull()?.let { fail(context, "Shizuku gagal: ${it.message}") }
+            } else {
+                if (active?.gesture(step) != true) fail(context, "Gestur ditolak. Gunakan Shizuku untuk rekaman ini")
+                delay(step.durationMs)
+            }
             StepType.TAP, StepType.SWIPE -> if (active != null) {
                 active.gesture(step); delay(step.durationMs)
             } else {
@@ -167,8 +227,8 @@ object Controller {
             }
             StepType.NOTIFICATIONS -> if (active != null) active.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
                 else ShizukuBridge.expandNotifications(context).orFail()
-            StepType.TEXT -> if (active?.setFocusedText(step.value) != true) {
-                if (!shizuku) fail(context, "Input teks gagal")
+            StepType.TEXT -> {
+                if (!shizuku) fail(context, "Input teks memerlukan Shizuku")
                 ShizukuBridge.text(context, step.value).orFail()
             }
             StepType.KEY -> {

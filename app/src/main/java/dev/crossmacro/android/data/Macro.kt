@@ -3,8 +3,8 @@ package dev.crossmacro.android.data
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class StepType { TAP, TEXT, KEY, WAIT, SWIPE, NOTIFICATIONS }
-data class MacroStep(val type: StepType, val x: Int = 0, val y: Int = 0, val value: String = "", val keyCode: Int = 0, val delayMs: Long = 250, val x2: Int = 0, val y2: Int = 0, val durationMs: Long = 70)
+enum class StepType { TAP, TEXT, KEY, WAIT, SWIPE, NOTIFICATIONS, TOUCH }
+data class MacroStep(val type: StepType, val x: Int = 0, val y: Int = 0, val value: String = "", val keyCode: Int = 0, val delayMs: Long = 250, val x2: Int = 0, val y2: Int = 0, val durationMs: Long = 70, val touch: String = "")
 enum class PauseUnit { OFF, SECONDS, MINUTES }
 
 /** Pause between repetitions. Seconds are limited to 1..60, minutes have no practical limit. */
@@ -30,7 +30,7 @@ object MacroCodec {
         put("pauseUnit", macro.pause.unit.name)
         put("pauseValue", macro.pause.value)
         put("steps", JSONArray().apply { macro.steps.forEach { s -> put(JSONObject().apply {
-            put("type", s.type.name); put("x", s.x); put("y", s.y); put("value", s.value); put("keyCode", s.keyCode); put("delayMs", s.delayMs); put("x2", s.x2); put("y2", s.y2); put("durationMs", s.durationMs)
+            put("type", s.type.name); put("x", s.x); put("y", s.y); put("value", s.value); put("keyCode", s.keyCode); put("delayMs", s.delayMs); put("x2", s.x2); put("y2", s.y2); put("durationMs", s.durationMs); if (s.touch.isNotEmpty()) put("touch", s.touch)
         }) } })
     }.toString(2)
 
@@ -38,7 +38,7 @@ object MacroCodec {
         val obj = JSONObject(raw)
         val array = obj.getJSONArray("steps")
         val steps = (0 until array.length()).map { i -> array.getJSONObject(i).let { s ->
-            MacroStep(StepType.valueOf(s.getString("type")), s.optInt("x"), s.optInt("y"), s.optString("value"), s.optInt("keyCode"), s.optLong("delayMs", 250), s.optInt("x2"), s.optInt("y2"), s.optLong("durationMs", 70))
+            MacroStep(StepType.valueOf(s.getString("type")), s.optInt("x"), s.optInt("y"), s.optString("value"), s.optInt("keyCode"), s.optLong("delayMs", 250), s.optInt("x2"), s.optInt("y2"), s.optLong("durationMs", 70), s.optString("touch"))
         } }
         val unit = PauseUnit.values().firstOrNull { it.name == obj.optString("pauseUnit") } ?: PauseUnit.OFF
         return Macro(obj.optString("name", "Imported macro"), steps, obj.optInt("repeat", 1).coerceIn(1, 1000),

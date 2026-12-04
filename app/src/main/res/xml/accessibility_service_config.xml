@@ -2,8 +2,5 @@
     android:description="@string/accessibility_description"
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:notificationTimeout="80"
-    android:canRetrieveWindowContent="true"
-    android:canPerformGestures="true"
-    android:canRequestFilterKeyEvents="true"
-    android:accessibilityFlags="flagRequestFilterKeyEvents" />
+    android:notificationTimeout="500"
+    android:canPerformGestures="true" />

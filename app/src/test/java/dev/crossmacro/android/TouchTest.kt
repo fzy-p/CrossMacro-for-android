@@ -1,0 +1,88 @@
+package dev.crossmacro.android
+
+import dev.crossmacro.android.data.Point
+import dev.crossmacro.android.data.Touch
+import dev.crossmacro.android.shizuku.TouchDevice
+import dev.crossmacro.android.shizuku.TouchParser
+import dev.crossmacro.android.shizuku.findTouchDevices
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+class TouchTest {
+    private val getevent = """
+add device 1: /dev/input/event0
+  name:     "gpio-keys"
+  events:
+    KEY (0001): 0072  0073
+add device 2: /dev/input/event3
+  name:     "touchscreen"
+  events:
+    KEY (0001): 014a
+    ABS (0003): 002f  : value 0, min 0, max 9, fuzz 0, flat 0, resolution 0
+                0035  : value 0, min 0, max 1079, fuzz 0, flat 0, resolution 0
+                0036  : value 0, min 0, max 2399, fuzz 0, flat 0, resolution 0
+                0039  : value 0, min 0, max 65535, fuzz 0, flat 0, resolution 0
+"""
+
+    @Test fun findsOnlyTheTouchscreen() {
+        assertEquals(listOf(TouchDevice("/dev/input/event3", 0, 1079, 0, 2399)), findTouchDevices(getevent))
+    }
+
+    @Test fun parsesTwoFingersAtOnce() {
+        val p = TouchParser(TouchDevice("x", 0, 999, 0, 999), is64Bit = true)
+        fun send(t: Long, type: Int, code: Int, value: Int) {
+            val b = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+            b.putLong(t / 1000).putLong(t % 1000 * 1000).putShort(type.toShort()).putShort(code.toShort()).putInt(value)
+            p.feed(b.array())
+        }
+        // finger 0 down
+        send(1000, 3, 0x39, 1); send(1000, 3, 0x35, 100); send(1000, 3, 0x36, 200); send(1000, 0, 0, 0)
+        // finger 1 down while finger 0 is held
+        send(1100, 3, 0x2f, 1); send(1100, 3, 0x39, 2); send(1100, 3, 0x35, 500); send(1100, 3, 0x36, 600); send(1100, 0, 0, 0)
+        // finger 1 up, then finger 0 moves and lifts
+        send(1200, 3, 0x39, -1); send(1200, 0, 0, 0)
+        send(1300, 3, 0x2f, 0); send(1300, 3, 0x35, 300); send(1300, 0, 0, 0)
+        send(1400, 3, 0x39, -1); send(1400, 0, 0, 0)
+
+        val fingers = p.result().sortedBy { it.first().t }
+        assertEquals(2, fingers.size)
+        assertEquals(Point(1000, 10_000, 20_000), fingers[0].first())
+        assertEquals(1400L, fingers[0].last().t)
+        assertEquals(30_000, fingers[0].last().x)
+        assertEquals(1100L, fingers[1].first().t)
+        assertEquals(1200L, fingers[1].last().t)
+    }
+
+    @Test fun groupsOverlappingFingersAndKeepsPauses() {
+        val a = listOf(Point(0, 1, 1), Point(500, 2, 2))
+        val b = listOf(Point(100, 3, 3), Point(200, 3, 3))
+        val c = listOf(Point(900, 4, 4), Point(950, 4, 4))
+        val steps = Touch.toSteps(listOf(c, a, b))
+        assertEquals(2, steps.size)
+        assertEquals(2, Touch.decode(steps[0].touch).size)
+        assertEquals(500L, steps[0].durationMs)
+        assertEquals(400L, steps[0].delayMs)
+        assertEquals(0L, Touch.decode(steps[1].touch)[0].first().t)
+    }
+
+    @Test fun scheduleProducesConsistentPointerSequence() {
+        val frames = Touch.schedule(listOf(
+            listOf(Point(0, 1, 1), Point(300, 2, 2)),
+            listOf(Point(100, 5, 5), Point(200, 6, 6))
+        ))
+        assertEquals(listOf("DOWN1", "DOWN2", "MOVE2", "UP2", "MOVE1", "UP1"), frames.map { "${it.action}${it.pointers.size}" })
+        assertEquals(1, frames[1].index)
+        assertEquals(listOf(0, 1), frames[1].pointers.map { it.first })
+    }
+
+    @Test fun mapsPanelCoordinatesForEachRotation() {
+        val w = 1000
+        val h = 2000
+        assertEquals(100 to 400, Touch.toScreen(10_000, 20_000, 0, w, h))
+        assertEquals(400 to 900, Touch.toScreen(10_000, 20_000, 1, w, h))
+        assertEquals(900 to 1600, Touch.toScreen(10_000, 20_000, 2, w, h))
+        assertEquals(1600 to 100, Touch.toScreen(10_000, 20_000, 3, w, h))
+    }
+}
