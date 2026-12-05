@@ -136,6 +136,22 @@ add device 2: /dev/input/event3
         assertEquals(listOf(0, 1), frames[1].pointers.map { it.first })
     }
 
+    @Test fun fingerThatTouchesAgainKeepsItsPlaceBeforeTheHeldFinger() {
+        // Left touches first, right stays down, left lifts once and touches again.
+        val frames = Touch.schedule(listOf(
+            listOf(Point(0, 1, 1), Point(100, 1, 1)),
+            listOf(Point(50, 9, 9), Point(500, 9, 9)),
+            listOf(Point(200, 2, 2), Point(400, 3, 3))
+        ))
+        val again = frames.single { it.t == 200L }
+        assertEquals(Touch.Action.DOWN, again.action)
+        assertEquals(0, again.index)
+        assertEquals(listOf(0 to Point(200, 2, 2), 1 to Point(50, 9, 9)), again.pointers)
+        val lift = frames.single { it.t == 401L }
+        assertEquals(0, lift.index)
+        assertEquals(listOf(0, 1), lift.pointers.map { it.first })
+    }
+
     @Test fun mapsPanelCoordinatesForEachRotation() {
         val w = 1000
         val h = 2000

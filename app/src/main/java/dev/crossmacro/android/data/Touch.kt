@@ -80,7 +80,7 @@ object Touch {
 
     enum class Action { DOWN, MOVE, UP }
 
-    /** One injected event. [pointers] lists every finger on screen as (pointerId, position). */
+    /** One injected event. [pointers] lists every finger on screen as (pointerId, position), ordered by id. */
     data class Frame(val t: Long, val action: Action, val index: Int, val pointers: List<Pair<Int, Point>>)
 
     /** Turns finger paths into an ordered, consistent down/move/up sequence. */
@@ -92,16 +92,17 @@ object Touch {
                     path.drop(1).map { Change(it.t, Action.MOVE, i, it) } +
                     Change(path.last().t + 1, Action.UP, i, path.last())
         }.sortedWith(compareBy<Change>({ it.t }, { it.action.ordinal }))
-        val ids = LinkedHashMap<Int, Int>()          // finger -> pointer id, in index order
+        val ids = HashMap<Int, Int>()                // finger -> pointer id
         val positions = HashMap<Int, Point>()
         val frames = mutableListOf<Frame>()
-        fun snapshot() = ids.map { (finger, id) -> id to positions.getValue(finger) }
+        // Real touchscreen events list pointers by id, so a finger that touches again gets its old place back.
+        fun snapshot() = ids.entries.sortedBy { it.value }.map { (finger, id) -> id to positions.getValue(finger) }
         for (change in changes) {
             positions[change.finger] = change.point
             if (change.action == Action.DOWN) ids[change.finger] = (0..31).first { it !in ids.values }
-            val index = ids.keys.indexOf(change.finger)
-            if (index < 0) continue
-            frames.add(Frame(change.t, change.action, index, snapshot()))
+            val id = ids[change.finger] ?: continue
+            val pointers = snapshot()
+            frames.add(Frame(change.t, change.action, pointers.indexOfFirst { it.first == id }, pointers))
             if (change.action == Action.UP) ids.remove(change.finger)
         }
         return frames
