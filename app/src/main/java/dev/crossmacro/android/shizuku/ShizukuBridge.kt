@@ -36,7 +36,7 @@ object ShizukuBridge {
             .daemon(false)
             .processNameSuffix("crossmacro")
             .debuggable(false)
-            .version(5)
+            .version(6)
         Shizuku.bindUserService(args, connection)
         bound = true
     }
@@ -58,22 +58,29 @@ object ShizukuBridge {
     suspend fun startCapture(context: Context): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching { requireRemote(context).startCapture().let { check(it.isEmpty()) { it } } }
     }
-    suspend fun stopCapture(context: Context): Result<String> = withContext(Dispatchers.IO) {
+    /** [data] holds the finger paths; [report] the raw touchscreen details for diagnostics. */
+    class CaptureResult(val data: String, val report: String)
+
+    suspend fun stopCapture(context: Context): Result<CaptureResult> = withContext(Dispatchers.IO) {
         runCatching {
             val service = requireRemote(context)
             val length = service.stopCapture()
-            buildString { while (this.length < length) append(service.readCapture(this.length)) }
+            val data = buildString { while (this.length < length) append(service.readCapture(this.length)) }
+            CaptureResult(data, service.captureReport())
         }
     }
     /** Blocks until the gesture ends; cancelling the coroutine stops it. */
-    suspend fun playGesture(context: Context, touch: String): Result<Unit> {
+    suspend fun playGesture(context: Context, touch: String): Result<String> {
         val service = runCatching { requireRemote(context) }.getOrElse { return Result.failure(it) }
         return coroutineScope {
             val call = async(Dispatchers.IO) {
                 runCatching {
                     service.clearGesture()
                     touch.chunked(100_000).forEach(service::appendGesture)
-                    service.playGesture().let { check(it.isEmpty()) { it } }
+                    val error = service.playGesture()
+                    val report = service.playReport()
+                    check(error.isEmpty()) { "$error ($report)" }
+                    report
                 }
             }
             try { call.await() } catch (e: CancellationException) { runCatching { service.cancelGesture() }; throw e }

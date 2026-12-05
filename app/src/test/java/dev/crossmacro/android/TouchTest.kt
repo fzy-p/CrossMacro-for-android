@@ -55,6 +55,52 @@ add device 2: /dev/input/event3
         assertEquals(1200L, fingers[1].last().t)
     }
 
+    private fun parser(slot: Int = 0) = TouchParser(TouchDevice("x", 0, 999, 0, 999, slot), is64Bit = true)
+
+    /** One kernel report: (code, value) pairs followed by SYN_REPORT. */
+    private fun TouchParser.touch(t: Long, vararg values: Pair<Int, Int>) {
+        values.forEach { event(t, 3, it.first, it.second) }
+        event(t, 0, 0, 0)
+    }
+
+    @Test fun liftOfAnEarlierFingerDoesNotTurnTheNextDragIntoATap() {
+        val p = parser()
+        // A finger that was already down before recording moves and lifts.
+        p.touch(10, 0x35 to 50)
+        p.touch(20, 0x39 to -1)
+        p.touch(100, 0x39 to 7, 0x35 to 100, 0x36 to 100)
+        p.touch(200, 0x35 to 400)
+        p.touch(300, 0x39 to -1)
+        val finger = p.result().single()
+        assertEquals(listOf(100L, 200L, 300L), finger.map { it.t })
+        assertEquals(40_000, finger.last().x)
+    }
+
+    @Test fun startsOnTheSlotReportedByTheProbe() {
+        assertEquals(1, findTouchDevices(getevent.replace("002f  : value 0,", "002f  : value 1,")).single().slot)
+        val p = parser(slot = 1)
+        // The first finger uses the current slot, so the kernel sends no slot number for it.
+        p.touch(0, 0x39 to 1, 0x35 to 100, 0x36 to 100)
+        p.touch(50, 0x2f to 0, 0x39 to 2, 0x35 to 800, 0x36 to 800)
+        p.touch(90, 0x39 to -1)
+        p.touch(120, 0x2f to 1, 0x39 to -1)
+        assertEquals(listOf(10_000, 80_000), p.result().sortedBy { it.first().t }.map { it.first().x })
+    }
+
+    @Test fun fillsOrSkipsACoordinateTheKernelDidNotResend() {
+        val p = parser()
+        // X equals the slot's value from before recording, so only Y arrives at first.
+        p.touch(0, 0x39 to 1, 0x36 to 200)
+        p.touch(50, 0x35 to 300)
+        p.touch(90, 0x39 to -1)
+        // X never arrives for this slot: skip the touch instead of tapping the screen edge.
+        p.touch(200, 0x2f to 1, 0x39 to 2, 0x36 to 500)
+        p.touch(250, 0x39 to -1)
+        val finger = p.result().single()
+        assertEquals(30_000, finger.first().x)
+        assertEquals(20_000, finger.first().y)
+    }
+
     @Test fun groupsOverlappingFingersAndKeepsPauses() {
         val a = listOf(Point(0, 1, 1), Point(500, 2, 2))
         val b = listOf(Point(100, 3, 3), Point(200, 3, 3))

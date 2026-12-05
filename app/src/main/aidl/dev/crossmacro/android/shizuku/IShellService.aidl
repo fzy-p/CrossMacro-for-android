@@ -13,4 +13,6 @@ interface IShellService {
     void appendGesture(String chunk) = 10;
     String playGesture() = 11;
     oneway void cancelGesture() = 12;
+    String captureReport() = 13;
+    String playReport() = 14;
 }

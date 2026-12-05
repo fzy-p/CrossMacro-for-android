@@ -3,7 +3,9 @@ package dev.crossmacro.android.engine
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.view.Display
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +86,9 @@ object Controller {
     private var rawCapture = false
     private var appContext: Context? = null
     private var busy = false
+    private var screenLog = ""
+    private var fallbackReason = ""
+    private val playLog = StringBuilder()
 
     /** Returns false when Accessibility is not available. */
     fun startRecording(): Boolean {
@@ -96,15 +101,19 @@ object Controller {
         rawCapture = false
         status = "Menyiapkan perekaman…"
         busy = true
+        fallbackReason = ""
+        screenLog = "Layar saat tekan Rekam: ${describeScreen(service)}\n"
         scope.launch {
             var problem = ""
-            if (backend != "Accessibility" && ShizukuBridge.hasPermission()) {
-                ShizukuBridge.startCapture(app).onSuccess { rawCapture = true }.onFailure { problem = it.message.orEmpty() }
-            }
+            if (backend == "Accessibility") fallbackReason = "metode diatur ke Accessibility"
+            else if (!ShizukuBridge.hasPermission()) fallbackReason = "Shizuku belum berjalan atau belum diizinkan"
+            else ShizukuBridge.startCapture(app).onSuccess { rawCapture = true }
+                .onFailure { problem = it.message.orEmpty(); fallbackReason = problem }
             busy = false
             val current = MacroAccessibilityService.instance
             if (!recording || current == null) { if (rawCapture) ShizukuBridge.stopCapture(app); recording = false; return@launch }
             current.startRecording(capture = !rawCapture)
+            screenLog += "Layar saat siap merekam: ${describeScreen(current)}\n"
             status = if (rawCapture) "Merekam langsung (Shizuku). Tekan Stop mengambang untuk selesai"
                 else "Merekam mode biasa, ada jeda. Aktifkan Shizuku untuk rekam tanpa jeda"
             if (!rawCapture) Toast.makeText(app, if (problem.isEmpty()) status else "$status ($problem)", Toast.LENGTH_LONG).show()
@@ -115,33 +124,68 @@ object Controller {
     fun stopRecording() {
         if (!recording) return
         val service = MacroAccessibilityService.instance
+        val app = appContext
         // Read these while the game is still on screen.
         val stopArea = service?.stopButtonBounds()
-        val screen = appContext?.let(::screenInfo)
+        val screen = app?.let(::screenInfo)
+        val screens = screenLog + (app?.let { "Layar saat Stop: ${describeScreen(service ?: it)}\n" } ?: "") +
+            "Tombol Stop: ${stopArea?.toShortString()}\n"
         Recorder.stop()
         recording = false
         service?.showIdle()
-        val app = appContext
         if (!rawCapture || app == null || screen == null) {
             steps = Recorder.steps
-            status = "Perekaman selesai: ${steps.size} langkah"
+            status = "Perekaman selesai (mode biasa): ${steps.size} langkah"
+            app?.let { Diagnostics.saveRecording(it, "Mode: BIASA (bingkai merah). Alasan: $fallbackReason\n$screens\n${describeSteps(steps)}") }
             return
         }
         rawCapture = false
         busy = true
         status = "Memproses rekaman…"
         scope.launch {
-            ShizukuBridge.stopCapture(app).mapCatching { raw ->
+            val header = "Mode: LANGSUNG (Shizuku)\n$screens"
+            var capture: ShizukuBridge.CaptureResult? = null
+            runCatching {
+                val result = ShizukuBridge.stopCapture(app).getOrThrow().also { capture = it }
                 val (rotation, width, height) = screen
-                val fingers = Touch.decode(raw).map { finger ->
+                val fingers = Touch.decode(result.data).map { finger ->
                     finger.map { p -> Touch.toScreen(p.x, p.y, rotation, width, height).let { Point(p.t, it.first, it.second) } }
-                }.filterNot { stopArea?.contains(it.first().x, it.first().y) == true }
-                Touch.toSteps(fingers)
-            }.onSuccess { steps = it; status = "Perekaman selesai: ${it.size} langkah" }
-                .onFailure { status = "Rekaman gagal: ${it.message}" }
+                }
+                // Only the newest touch on the Stop button is the press that ended the recording.
+                val stopTap = fingers.maxByOrNull { it.first().t }?.takeIf { stopArea?.contains(it.first().x, it.first().y) == true }
+                Touch.toSteps(fingers.filterNot { it === stopTap }) to (stopTap != null)
+            }.onSuccess { (result, removed) ->
+                steps = result
+                status = "Perekaman selesai (langsung): ${result.size} langkah"
+                Diagnostics.saveRecording(app, "${header}Ketukan tombol Stop dibuang: $removed\n\n" +
+                    "HASIL DI LAYAR (ms,x,y):\n${describeSteps(result)}\n${describeCapture(capture)}")
+            }.onFailure {
+                status = "Rekaman gagal: ${it.message}"
+                Diagnostics.saveRecording(app, "${header}GAGAL: ${it.stackTraceToString().take(3_000)}\n${describeCapture(capture)}")
+            }
             busy = false
         }
     }
+
+    private fun describeCapture(capture: ShizukuBridge.CaptureResult?) = if (capture == null) "" else
+        "DATA JARI (ms,x,y dalam skala 0..100000):\n${capture.data.take(30_000)}\n\nLAYAR SENTUH:\n${capture.report}"
+
+    private fun describeSteps(list: List<MacroStep>) = buildString {
+        for ((index, step) in list.withIndex()) {
+            if (length > 30_000) { appendLine("(dipotong)"); break }
+            appendLine("langkah ${index + 1} ${step.type} awal=${step.leadMs} durasi=${step.durationMs} jeda=${step.delayMs}")
+            appendLine(if (step.type == StepType.TOUCH) step.touch.take(10_000) else "${step.x},${step.y} -> ${step.x2},${step.y2}")
+        }
+    }
+
+    private fun describeScreen(context: Context): String = runCatching {
+        val (rotation, width, height) = screenInfo(context)
+        val window = if (Build.VERSION.SDK_INT < 30) "-" else
+            context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds.let { "${it.width()}x${it.height()}" }
+        "rotasi=$rotation ukuran_asli=${width}x$height jendela=$window"
+    }.getOrElse { "tidak terbaca (${it.message})" }
+
+    private fun note(line: String) { if (playLog.length < 40_000) playLog.appendLine(line) }
 
     /** Rotation plus the display size in its natural orientation. */
     @Suppress("DEPRECATION")
@@ -163,11 +207,16 @@ object Controller {
         val gap = pause.millis()
         playing = true
         status = "Menjalankan macro…"
+        playLog.setLength(0)
         val newJob = scope.launch(start = CoroutineStart.LAZY) {
             delay(startDelay)
+            note("Layar saat putar: ${describeScreen(MacroAccessibilityService.instance ?: app)}")
             for (round in 1..times) {
                 val exact = backend != "Accessibility" && ShizukuBridge.hasPermission()
-                for (step in if (exact) Touch.merge(macroSteps) else macroSteps) {
+                val plan = if (exact) Touch.merge(macroSteps) else macroSteps
+                if (round == 1) note("Metode=$backend injeksi=${if (exact) "Shizuku" else "Accessibility"} " +
+                    "pengulangan=$times jeda=${gap}ms\n${describeSteps(plan)}")
+                for (step in plan) {
                     delay(step.leadMs)
                     perform(app, step)
                     // Multi-touch recordings keep their exact timing.
@@ -181,6 +230,7 @@ object Controller {
             playing = false
             // A failure keeps its own message; only a manual stop is reported as stopped.
             if (cause != null && status.startsWith("Menjalankan") || status.startsWith("Jeda ")) status = "Playback dihentikan"
+            Diagnostics.savePlayback(app, "${playLog}Hasil: $status\n")
             MacroAccessibilityService.instance?.showIdle()
         }
         job = newJob
@@ -216,9 +266,14 @@ object Controller {
         fun Result<String>.orFail() { exceptionOrNull()?.let { fail(context, "Shizuku gagal: ${it.message}") } }
         when (step.type) {
             StepType.TOUCH -> if (shizuku) {
-                ShizukuBridge.playGesture(context, step.touch).exceptionOrNull()?.let { fail(context, "Shizuku gagal: ${it.message}") }
+                ShizukuBridge.playGesture(context, step.touch).fold(
+                    onSuccess = { note("Injeksi: $it") },
+                    onFailure = { fail(context, "Shizuku gagal: ${it.message}") }
+                )
             } else {
-                if (active?.gesture(step) != true) fail(context, "Gestur ditolak. Gunakan Shizuku untuk rekaman ini")
+                val accepted = active?.gesture(step) == true
+                note("Gestur Accessibility diterima=$accepted")
+                if (!accepted) fail(context, "Gestur ditolak. Gunakan Shizuku untuk rekaman ini")
                 delay(step.durationMs)
             }
             StepType.TAP, StepType.SWIPE -> if (active != null) {

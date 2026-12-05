@@ -29,6 +29,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.crossmacro.android.data.*
 import dev.crossmacro.android.engine.Controller
+import dev.crossmacro.android.engine.Diagnostics
 import dev.crossmacro.android.engine.MacroStore
 import dev.crossmacro.android.service.MacroAccessibilityService
 import dev.crossmacro.android.shizuku.ShizukuBridge
@@ -85,6 +86,12 @@ private fun CrossMacroApp(resumeCount: Int, leave: () -> Unit) {
         }.onSuccess { Controller.imported(it) }.onFailure { Controller.status = "Impor gagal: ${it.message}" }
     }
 
+    val logExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) runCatching {
+            context.contentResolver.openOutputStream(uri)!!.bufferedWriter().use { it.write(Diagnostics.report(context)) }
+        }.onSuccess { Controller.status = "Log diekspor" }.onFailure { Controller.status = "Ekspor log gagal: ${it.message}" }
+    }
+
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF8AB4F8), secondary = Color(0xFF80CBC4))) {
         Surface(Modifier.fillMaxSize()) {
             Column(
@@ -92,7 +99,7 @@ private fun CrossMacroApp(resumeCount: Int, leave: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("CrossMacro 0.3.1", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("CrossMacro 0.3.2", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     TextButton(onClick = { showSettings = true }) { Text("⚙ Pengaturan") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -131,6 +138,7 @@ private fun CrossMacroApp(resumeCount: Int, leave: () -> Unit) {
                     OutlinedButton(onClick = { exporter.launch("${Controller.name.ifBlank { "macro" }}.json") }, enabled = Controller.steps.isNotEmpty(), modifier = Modifier.weight(1f)) { Text("Ekspor") }
                     OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/*")) }, modifier = Modifier.weight(1f)) { Text("Impor") }
                 }
+                OutlinedButton(onClick = { logExporter.launch("crossmacro-log.txt") }, modifier = Modifier.fillMaxWidth()) { Text("Ekspor log diagnostik") }
                 Text("Dengan Shizuku: banyak jari, direkam tanpa jeda. Tanpa Shizuku: layar ditahan sampai jari diangkat. Jangan putar layar saat merekam.", style = MaterialTheme.typography.bodySmall)
             }
         }
