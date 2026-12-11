@@ -11,10 +11,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class MacroAccessibilityService : AccessibilityService() {
-    internal val alight by lazy { AlightSession(this) }
+    internal val popup by lazy { MacroPopup(this) }
     private var volumeConsumed = false
     override fun onDestroy() {
-        alight.close()
+        popup.close()
         if (instance === this) instance = null
         super.onDestroy()
     }
@@ -40,7 +40,7 @@ class MacroAccessibilityService : AccessibilityService() {
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) volumeConsumed = alight.key()
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) volumeConsumed = popup.stopFromKey()
             if (volumeConsumed) {
                 if (event.action == KeyEvent.ACTION_UP) volumeConsumed = false
                 return true
