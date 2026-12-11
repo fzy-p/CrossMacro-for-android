@@ -48,6 +48,7 @@ private fun CrossMacroApp(resumeCount: Int) {
     var status by remember { mutableStateOf("Siap") }
     var backend by remember { mutableStateOf("Otomatis") }
     var repeatCount by remember { mutableIntStateOf(saved?.repeatCount ?: 1) }
+    var showAlight by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var macroName by remember { mutableStateOf(saved?.name ?: "Macro baru") }
     val serviceEnabled = remember { mutableStateOf(isAccessibilityEnabled(context)) }
@@ -84,6 +85,11 @@ private fun CrossMacroApp(resumeCount: Int) {
     MaterialTheme(colorScheme = darkColorScheme(primary = androidx.compose.ui.graphics.Color(0xFF8AB4F8), secondary = androidx.compose.ui.graphics.Color(0xFF80CBC4))) {
         Scaffold(topBar = { TopAppBar(title = { Column { Text("CrossMacro", fontWeight = FontWeight.Bold); Text("Android • v0.1.1", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }, actions = { IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Pengaturan") } }) }) { padding ->
             LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 28.dp)) {
+                item {
+                    Button(onClick = { showAlight = true }, enabled = !recording && !playing, modifier = Modifier.fillMaxWidth()) {
+                        Text("Gerakan Alight Motion")
+                    }
+                }
                 item {
                     Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -158,6 +164,7 @@ private fun CrossMacroApp(resumeCount: Int) {
                 item { Text("Catatan: perekaman saat ini menangkap event klik komponen dan perubahan teks yang dilaporkan Android. Ini bukan perekam sentuhan mentah universal.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
+        if (showAlight) AlightDialog { showAlight = false }
         if (showSettings) AlertDialog(onDismissRequest = { showSettings = false }, title = { Text("Pengaturan & izin") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Metode kontrol")

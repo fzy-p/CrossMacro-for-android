@@ -11,6 +11,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class MacroAccessibilityService : AccessibilityService() {
+    internal val alight by lazy { AlightSession(this) }
+    private var volumeConsumed = false
+    override fun onDestroy() {
+        alight.close()
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
     override fun onServiceConnected() { instance = this }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -32,6 +39,13 @@ class MacroAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) volumeConsumed = alight.key()
+            if (volumeConsumed) {
+                if (event.action == KeyEvent.ACTION_UP) volumeConsumed = false
+                return true
+            }
+        }
         if (Recorder.recording && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) Recorder.addKey(event.keyCode)
         return false
     }
