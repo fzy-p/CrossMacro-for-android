@@ -68,7 +68,7 @@ internal class TouchSession {
 
     fun play(fd: ParcelFileDescriptor, w: Int, h: Int, rotation: Int, token: Long,
              report: ParcelFileDescriptor?, round: Int) {
-        report?.let { ParcelFileDescriptor.AutoCloseOutputStream(it).bufferedWriter(65536) }.use { csv ->
+        report?.let { ParcelFileDescriptor.AutoCloseOutputStream(it).bufferedWriter(Charsets.UTF_8, 65536) }.use { csv ->
             if (round == 1) csv?.write("round,action,slot,fingers,target_ms,sent_ms,late_ms,inject_us,accepted\n")
             DataInputStream(ParcelFileDescriptor.AutoCloseInputStream(fd).buffered()).use { stream ->
                 check(stream.readInt() == TouchTrace.MAGIC && stream.readInt() == w &&

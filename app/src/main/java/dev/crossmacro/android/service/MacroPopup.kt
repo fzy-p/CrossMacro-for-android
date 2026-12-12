@@ -79,10 +79,14 @@ internal class MacroPopup(private val host: MacroAccessibilityService) {
         val root = ScrollView(host).apply { addView(body); isFillViewport = false }
         view = root
         val dm = host.resources.displayMetrics
-        params.width = if (panel) minOf(dp(300), dm.widthPixels) else -2
+        params.width = when {
+            panel -> minOf(dp(300), dm.widthPixels)
+            phase == Phase.STARTING || phase == Phase.RECORDING -> minOf(dp(180), dm.widthPixels)
+            else -> -2
+        }
         val maxHeight = (dm.heightPixels * .7).toInt()
-        root.measure(View.MeasureSpec.makeMeasureSpec(if (panel) params.width else dm.widthPixels,
-            if (panel) View.MeasureSpec.EXACTLY else View.MeasureSpec.AT_MOST),
+        root.measure(View.MeasureSpec.makeMeasureSpec(if (params.width > 0) params.width else dm.widthPixels,
+            if (params.width > 0) View.MeasureSpec.EXACTLY else View.MeasureSpec.AT_MOST),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         params.height = minOf(root.measuredHeight, maxHeight)
         params.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
