@@ -12,7 +12,6 @@ import kotlinx.coroutines.withContext
 
 class MacroAccessibilityService : AccessibilityService() {
     internal val popup by lazy { MacroPopup(this) }
-    private var volumeConsumed = false
     override fun onDestroy() {
         popup.close()
         if (instance === this) instance = null
@@ -39,13 +38,6 @@ class MacroAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) volumeConsumed = popup.stopFromKey()
-            if (volumeConsumed) {
-                if (event.action == KeyEvent.ACTION_UP) volumeConsumed = false
-                return true
-            }
-        }
         if (Recorder.recording && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) Recorder.addKey(event.keyCode)
         return false
     }

@@ -8,7 +8,10 @@ import android.view.MotionEvent
 import java.io.DataInputStream
 
 /** Runs only inside the authorized Shizuku shell process. Coordinates target the primary display. */
-internal class TouchPlayer(private val width: Int, private val height: Int, private val rotation: Int) {
+internal class TouchPlayer(private val width: Int, private val height: Int, private val rotation: Int,
+    private val csv: java.io.BufferedWriter?, private val round: Int) {
+    private var origin = 0L
+    private var target = 0L
     private data class Finger(val tracking: Int, val x: Float, val y: Float)
     private val active = sortedMapOf<Int, Finger>()
     private val managerClass = Class.forName(if (Build.VERSION.SDK_INT >= 34)
@@ -18,7 +21,7 @@ internal class TouchPlayer(private val width: Int, private val height: Int, priv
     private var downTime = 0L
 
     fun play(input: DataInputStream, cancelled: () -> Boolean) {
-        val origin = SystemClock.uptimeMillis()
+        origin = SystemClock.uptimeMillis()
         var previous = -1
         try {
             while (true) {
@@ -43,6 +46,7 @@ internal class TouchPlayer(private val width: Int, private val height: Int, priv
                     }
                     next[slot] = Finger(tracking, u * (width - 1), v * (height - 1))
                 }
+                target = offset.toLong()
                 val deadline = origin + offset
                 while (true) {
                     check(!cancelled()) { "Pemutaran dihentikan" }
@@ -83,7 +87,22 @@ internal class TouchPlayer(private val width: Int, private val height: Int, priv
         }.toTypedArray()
         val event = MotionEvent.obtain(downTime, time, action, active.size, properties, coords,
             0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
-        try { check(inject.invoke(manager, event, 0) == true) { "Android menolak injeksi sentuhan" } }
+        try {
+            val sent = SystemClock.uptimeMillis() - origin
+            val start = System.nanoTime()
+            var accepted = false
+            try {
+                accepted = inject.invoke(manager, event, 0) == true
+                check(accepted) { "Android menolak injeksi sentuhan" }
+            } finally {
+                if (csv != null) {
+                    val duration = (System.nanoTime() - start) / 1000
+                    val name = MotionEvent.actionToString(event.actionMasked).substringBefore('(')
+                    val slot = if (event.actionMasked == MotionEvent.ACTION_MOVE) -1 else event.getPointerId(event.actionIndex)
+                    csv.write("$round,$name,$slot,${active.size},$target,$sent,${sent-target},$duration,$accepted\n")
+                }
+            }
+        }
         finally { event.recycle() }
     }
 }

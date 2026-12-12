@@ -37,6 +37,17 @@ public class TouchTraceTest {
         assertTrue(trace.complete);
         assertEquals(-1, input.read());
     }
+    @Test public void stopTapIsExcludedAfterRelease() throws IOException {
+        trace.setStopArea(1001, 2001, 0, new int[]{0, 0, 100, 100});
+        event(10, 3, 57, 1); event(10, 3, 53, 800); event(10, 3, 54, 700); event(10, 0, 0, 0);
+        event(30, 3, 57, -1); event(30, 0, 0, 0);
+        int length = bytes.size();
+        event(90, 3, 57, 2); event(90, 3, 53, 50); event(90, 3, 54, 50); event(90, 0, 0, 0);
+        event(100, 3, 57, -1); event(100, 0, 0, 0);
+        assertEquals(length, bytes.size());
+        assertTrue(trace.complete);
+    }
+
     @Test public void droppedFramesInvalidateRecording() throws IOException {
         assertThrows(IOException.class, () -> event(10, 0, 3, 0));
     }

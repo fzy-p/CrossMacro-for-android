@@ -84,7 +84,7 @@ private fun CrossMacroApp(resumeCount: Int) {
     }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = androidx.compose.ui.graphics.Color(0xFF8AB4F8), secondary = androidx.compose.ui.graphics.Color(0xFF80CBC4))) {
-        Scaffold(topBar = { TopAppBar(title = { Column { Text("CrossMacro", fontWeight = FontWeight.Bold); Text("Android • v0.2.0", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }, actions = { IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Pengaturan") } }) }) { padding ->
+        Scaffold(topBar = { TopAppBar(title = { Column { Text("CrossMacro", fontWeight = FontWeight.Bold); Text("Android • v0.2.1", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }, actions = { IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Pengaturan") } }) }) { padding ->
             LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 28.dp)) {
                 item {
                     Button(onClick = {

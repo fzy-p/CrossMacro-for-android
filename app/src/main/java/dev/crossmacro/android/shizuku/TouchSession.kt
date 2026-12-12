@@ -14,7 +14,7 @@ internal class TouchSession {
     @Volatile private var stopping = false
     private val cancellation = AtomicLong()
 
-    @Synchronized fun start(fd: ParcelFileDescriptor, w: Int, h: Int, rotation: Int) {
+    @Synchronized fun start(fd: ParcelFileDescriptor, w: Int, h: Int, rotation: Int, stopBounds: IntArray) {
         val output = DataOutputStream(ParcelFileDescriptor.AutoCloseOutputStream(fd).buffered())
         try {
             check(reader == null)
@@ -25,6 +25,7 @@ internal class TouchSession {
             check(devices.size == 1) { "Shizuku harus bisa membaca tepat satu layar sentuh multitouch" }
             val device = devices.entries.single()
             val trace = TouchTrace(device.value)
+            trace.setStopArea(w, h, rotation, stopBounds)
             val proc = ProcessBuilder("/system/bin/sh", "-c",
                 "echo \$\$; exec /system/bin/getevent -t \"\$1\"", "getevent", device.key).redirectErrorStream(true).start()
             val events = proc.inputStream.bufferedReader()
@@ -65,11 +66,15 @@ internal class TouchSession {
 
     fun cancel(token: Long) { cancellation.set(token) }
 
-    fun play(fd: ParcelFileDescriptor, w: Int, h: Int, rotation: Int, token: Long) {
-        DataInputStream(ParcelFileDescriptor.AutoCloseInputStream(fd).buffered()).use { stream ->
-            check(stream.readInt() == TouchTrace.MAGIC && stream.readInt() == w &&
-                stream.readInt() == h && stream.readInt() == rotation) { "Samakan ukuran dan orientasi layar dengan rekaman" }
-            TouchPlayer(w, h, rotation).play(stream) { cancellation.get() == token }
+    fun play(fd: ParcelFileDescriptor, w: Int, h: Int, rotation: Int, token: Long,
+             report: ParcelFileDescriptor?, round: Int) {
+        report?.let { ParcelFileDescriptor.AutoCloseOutputStream(it).bufferedWriter(65536) }.use { csv ->
+            if (round == 1) csv?.write("round,action,slot,fingers,target_ms,sent_ms,late_ms,inject_us,accepted\n")
+            DataInputStream(ParcelFileDescriptor.AutoCloseInputStream(fd).buffered()).use { stream ->
+                check(stream.readInt() == TouchTrace.MAGIC && stream.readInt() == w &&
+                    stream.readInt() == h && stream.readInt() == rotation) { "Samakan ukuran dan orientasi layar dengan rekaman" }
+                TouchPlayer(w, h, rotation, csv, round).play(stream) { cancellation.get() == token }
+            }
         }
     }
 }

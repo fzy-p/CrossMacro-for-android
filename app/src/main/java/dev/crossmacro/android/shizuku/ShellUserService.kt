@@ -10,11 +10,11 @@ import kotlin.system.exitProcess
 class ShellUserService : IShellService.Stub() {
     private val touch = TouchSession()
     private fun result(action: () -> Unit) = runCatching(action).fold({ "" }, { it.message ?: it.javaClass.simpleName })
-    override fun startTouch(output: android.os.ParcelFileDescriptor, width: Int, height: Int, rotation: Int) =
-        result { touch.start(output, width, height, rotation) }
+    override fun startTouch(output: android.os.ParcelFileDescriptor, width: Int, height: Int, rotation: Int, stopBounds: IntArray) =
+        result { touch.start(output, width, height, rotation, stopBounds) }
     override fun finishTouch() = result { touch.finish() }
-    override fun playTouch(input: android.os.ParcelFileDescriptor, width: Int, height: Int, rotation: Int, token: Long) =
-        result { touch.play(input, width, height, rotation, token) }
+    override fun playTouch(input: android.os.ParcelFileDescriptor, width: Int, height: Int, rotation: Int, token: Long, report: android.os.ParcelFileDescriptor?, round: Int) =
+        result { touch.play(input, width, height, rotation, token, report, round) }
     override fun cancelTouch(token: Long) = touch.cancel(token)
     override fun destroy() { exitProcess(0) }
     override fun tap(x: Int, y: Int): String = runInput(listOf("input", "tap", x.toString(), y.toString()))

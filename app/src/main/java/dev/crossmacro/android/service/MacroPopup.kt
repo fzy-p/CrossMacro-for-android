@@ -17,6 +17,8 @@ import kotlin.math.abs
 
 internal class MacroPopup(private val host: MacroAccessibilityService) {
     private val wm = requireNotNull(host.getSystemService(WindowManager::class.java))
+    private val debugPrefs = host.getSharedPreferences("debug", 0)
+    private val report = File(host.filesDir, "debug.csv")
     private val store = PopupStore(host)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val params = WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -42,19 +44,19 @@ internal class MacroPopup(private val host: MacroAccessibilityService) {
     fun show() { if (view == null && !closed) bubble() }
 
     private fun render(title: String, panel: Boolean = true, editable: Boolean = false,
-                       pass: Boolean = false, tap: (() -> Unit)? = null, content: () -> Unit = {}) {
+                       tap: (() -> Unit)? = null, content: () -> Unit = {}) {
         if (closed) return
         remove()
         body = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
             background = GradientDrawable().apply {
-                setColor(Color.rgb(32, 37, 47)); cornerRadius = dp(if (panel) 14 else 26).toFloat()
+                setColor(Color.rgb(19, 25, 38)); cornerRadius = dp(if (panel) 14 else 26).toFloat()
             }
         }
-        val grip = label(title).apply { gravity = Gravity.CENTER; minHeight = dp(42); setTextColor(Color.WHITE) }
+        val grip = label(title).apply { gravity = Gravity.CENTER; minHeight = dp(42); setTextColor(Color.rgb(117, 231, 212)); minWidth = dp(32) }
         if (tap != null) grip.setOnClickListener { tap() }
-        if (!pass) grip.setOnTouchListener(object : View.OnTouchListener {
+        if (phase == Phase.IDLE) grip.setOnTouchListener(object : View.OnTouchListener {
             var x = 0f; var y = 0f; var left = 0; var top = 0; var dragging = false
             override fun onTouch(v: View, e: MotionEvent): Boolean {
                 when (e.actionMasked) {
@@ -84,8 +86,7 @@ internal class MacroPopup(private val host: MacroAccessibilityService) {
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         params.height = minOf(root.measuredHeight, maxHeight)
         params.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            (if (editable) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) or
-            (if (pass) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0)
+            (if (editable) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
         clamp(root.measuredWidth, params.height)
         wm.addView(root, params)
@@ -99,7 +100,22 @@ internal class MacroPopup(private val host: MacroAccessibilityService) {
         text = s; textSize = 15f; setTextColor(Color.LTGRAY); body.addView(this)
     }
     private fun button(s: String, f: () -> Unit) = Button(host).apply {
-        text = s; isAllCaps = false; body.addView(this); setOnClickListener { f() }
+        text = s; isAllCaps = false; textSize = 14f
+        setTextColor(Color.WHITE)
+        backgroundTintList = android.content.res.ColorStateList.valueOf(when (s) {
+            "●  Rekam" -> Color.rgb(163, 50, 73)
+            "▶  Putar" -> Color.rgb(0, 105, 98)
+            else -> Color.rgb(46, 57, 78)
+        })
+        body.addView(this); setOnClickListener { f() }
+    }
+    private fun pair(first: Button, second: Button) {
+        val row = LinearLayout(host)
+        for (item in listOf(first, second)) {
+            body.removeView(item)
+            row.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        body.addView(row)
     }
     private fun notice(s: String) { Toast.makeText(host, s, Toast.LENGTH_LONG).show() }
     private fun bubble() = render("●", panel = false, tap = { menu() })
@@ -107,10 +123,14 @@ internal class MacroPopup(private val host: MacroAccessibilityService) {
         render("CrossMacro   ▾", tap = { bubble() }) {
             val m = store.draft
             label(m.name + if (store.dirty) "  •  belum disimpan" else "")
-            button("Rekam") { record() }
-            button("Putar") { requestPlay() }.isEnabled = m.file.isNotEmpty()
-            button("Edit") { editor() }
-            button("Simpan") { save(store.draft) }.isEnabled = store.dirty
+            label("Mulai ${seconds(m.start)} d   ·   Jeda ${seconds(m.gap)} d   ·   ${m.count}×")
+            pair(button("●  Rekam") { record() }, button("▶  Putar") { requestPlay() }.apply {
+                isEnabled = m.file.isNotEmpty()
+                if (!isEnabled) alpha = .45f
+            })
+            pair(button("Edit") { editor() }, button("Simpan") { save(store.draft) }.apply { isEnabled = store.dirty })
+            pair(button("Log") { render("Log") { button("Kembali") { menu() }; label(store.history()) } },
+                button("Debug") { debugMenu() })
             if (store.dirty && store.saved.file.isNotEmpty()) button("Pulihkan versi tersimpan") {
                 render("Pulihkan versi tersimpan?") {
                     label("Perubahan pada draf akan dibuang.")
@@ -118,10 +138,44 @@ internal class MacroPopup(private val host: MacroAccessibilityService) {
                     button("Batal") { menu() }
                 }
             }
-            button("Log") { render("Log") { label(store.history()); button("Kembali") { menu() } } }
-            button("Pengaturan") { settings() }
-            button("Sembunyikan popup") { remove() }
+            pair(button("Pengaturan") { settings() }, button("Tutup") { remove() })
         }
+    }
+    private fun debugMenu() = render("Debug pemutaran") {
+        body.addView(CheckBox(host).apply {
+            text = "Catat waktu sentuhan"; setTextColor(Color.WHITE)
+            isChecked = debugPrefs.getBoolean("enabled", false)
+            setOnCheckedChangeListener { _, enabled -> debugPrefs.edit().putBoolean("enabled", enabled).apply() }
+        })
+        label("Putar macro dari popup. Setiap sesi debug mengganti laporan sebelumnya.")
+        label(debugPrefs.getString("summary", null) ?: "Belum ada laporan")
+        button("Ekspor CSV") {
+            bubble()
+            host.startActivity(android.content.Intent(host, dev.crossmacro.android.DebugExportActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isEnabled = report.length() > 0
+        button("Kembali") { menu() }
+    }
+    private suspend fun summarize(file: File) {
+        val summary = withContext(Dispatchers.IO) {
+            var events = 0
+            var peak = 0L
+            var contacts = 0
+            file.useLines { rows ->
+                rows.drop(1).forEach { row ->
+                    val fields = row.split(',')
+                    if (fields.size == 9) {
+                        events++
+                        if (fields[1].endsWith("DOWN")) contacts++
+                        peak = maxOf(peak, fields[6].toLong())
+                    }
+                }
+            }
+            check(events > 0 && file.renameTo(report)) { "Laporan debug kosong" }
+            "$contacts sentuhan • $events event\nTerlambat maksimum $peak ms"
+        }
+        debugPrefs.edit().putString("summary", summary).apply()
+        store.log(summary)
     }
     private fun settings() = render("Pengaturan") {
         val box = CheckBox(host).apply {
@@ -196,25 +250,29 @@ internal class MacroPopup(private val host: MacroAccessibilityService) {
         pending = file
         phase = Phase.STARTING
         stopRequested = false
-        render("Menyiapkan…", panel = false, pass = true)
+        render("Menyiapkan · Stop", panel = false, tap = { stop() })
         val (w,h,r) = dimensions()
         work = scope.launch {
             try {
+                val root = checkNotNull(view)
+                while (!root.isLaidOut && !closed && !stopRequested) delay(8)
+                check(!closed && !stopRequested) { "Rekaman dibatalkan" }
+                val pos = IntArray(2).also { root.getLocationOnScreen(it) }
+                val bounds = intArrayOf(pos[0], pos[1], pos[0] + root.width, pos[1] + root.height)
                 ShizukuBridge.touch(host) { remote ->
                     ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_WRITE_ONLY).use {
-                        remote.startTouch(it, w, h, r)
+                        remote.startTouch(it, w, h, r, bounds)
                     }
                 }
                 phase = Phase.RECORDING
                 if (closed || stopRequested) { finishRecord(); return@launch }
                 store.log("Mulai merekam")
                 val started = SystemClock.elapsedRealtime()
-                render("🔴 00:00 · Volume + selesai", panel = false, pass = true)
                 val clock = body.getChildAt(0) as TextView
                 ticker = scope.launch {
                     while (isActive) {
                         val t = (SystemClock.elapsedRealtime() - started) / 1000
-                        clock.text = "🔴 %02d:%02d · Volume + selesai".format(t / 60, t % 60)
+                        clock.text = "● %02d:%02d · Stop".format(t / 60, t % 60)
                         delay(250)
                     }
                 }
@@ -242,9 +300,12 @@ internal class MacroPopup(private val host: MacroAccessibilityService) {
         phase = Phase.PLAYING
         val id = UUID.randomUUID().leastSignificantBits
         token = id
+        val debug = debugPrefs.getBoolean("enabled", false)
+        val pendingReport = File(host.filesDir, "pending.csv")
         val (w,h,r) = dimensions()
         work = scope.launch {
             try {
+                if (debug) pendingReport.delete()
                 store.log("Mulai putar • ${m.count} kali")
                 waitFor(m.start, "Mulai")
                 repeat(m.count) { i ->
@@ -252,17 +313,26 @@ internal class MacroPopup(private val host: MacroAccessibilityService) {
                     playbackIndicator(file, "▶ ${i+1}/${m.count} · Stop", w, h, r)
                     ShizukuBridge.touch(host) { remote ->
                         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use {
-                            remote.playTouch(it, w, h, r, id)
+                            val output = if (debug) ParcelFileDescriptor.open(pendingReport,
+                                ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_WRITE_ONLY or
+                                    (if (i == 0) ParcelFileDescriptor.MODE_TRUNCATE else ParcelFileDescriptor.MODE_APPEND)) else null
+                            output.use { csv -> remote.playTouch(it, w, h, r, id, csv, i + 1) }
                         }
                     }
                 }
+                if (debug) summarize(pendingReport)
                 done("Pemutaran selesai")
-            } catch (e: Exception) { done(if (e is CancellationException) "Pemutaran dihentikan" else e.message ?: "Pemutaran gagal") }
+            } catch (e: Exception) {
+                if (debug && pendingReport.exists()) withContext(NonCancellable) {
+                    runCatching { summarize(pendingReport) }
+                }
+                done(if (e is CancellationException) "Pemutaran dihentikan" else e.message ?: "Pemutaran gagal")
+            }
         }
     }
 
     private suspend fun playbackIndicator(file: File, title: String, w: Int, h: Int, rotation: Int) {
-        render(title, panel = false, pass = true, tap = { stopFromKey() })
+        render(title, panel = false, tap = { stop() })
         val root = checkNotNull(view)
         // Measure the real overlay location including system-bar insets.
         while (!root.isLaidOut) delay(8)
@@ -293,16 +363,13 @@ internal class MacroPopup(private val host: MacroAccessibilityService) {
             }
         }
         if (overlaps) {
-            render(title.substringBefore(" ·") + " · Volume + stop", panel = false, pass = true)
-        } else {
-            params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            wm.updateViewLayout(root, params)
+            error("Geser popup ke area kosong agar tombol Stop tidak menutupi sentuhan")
         }
     }
     private suspend fun waitFor(ms: Long, verb: String) {
         if (ms == 0L) return
         val until = SystemClock.elapsedRealtime() + ms
-        render(verb, panel = false, tap = { stopFromKey() })
+        render(verb, panel = false, tap = { stop() })
         val clock = body.getChildAt(0) as TextView
         while (true) {
             val left = until - SystemClock.elapsedRealtime()
@@ -311,7 +378,7 @@ internal class MacroPopup(private val host: MacroAccessibilityService) {
             delay(minOf(left, 100))
         }
     }
-    fun stopFromKey(): Boolean {
+    private fun stop(): Boolean {
         when (phase) {
             Phase.IDLE -> return false
             Phase.STARTING -> stopRequested = true
@@ -323,6 +390,6 @@ internal class MacroPopup(private val host: MacroAccessibilityService) {
     }
     fun close() {
         closed = true; remove(); ticker?.cancel()
-        stopFromKey()
+        stop()
     }
 }

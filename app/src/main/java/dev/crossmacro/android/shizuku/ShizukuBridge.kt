@@ -33,7 +33,7 @@ object ShizukuBridge {
             .daemon(false)
             .processNameSuffix("crossmacro")
             .debuggable(false)
-            .version(3)
+            .version(4)
         Shizuku.bindUserService(args, connection)
         bound = true
     }
