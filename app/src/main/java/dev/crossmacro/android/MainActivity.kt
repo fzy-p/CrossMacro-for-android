@@ -10,6 +10,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -82,8 +84,17 @@ private fun CrossMacroApp(resumeCount: Int) {
     }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = androidx.compose.ui.graphics.Color(0xFF8AB4F8), secondary = androidx.compose.ui.graphics.Color(0xFF80CBC4))) {
-        Scaffold(topBar = { TopAppBar(title = { Column { Text("CrossMacro", fontWeight = FontWeight.Bold); Text("Android • v0.1.1", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }, actions = { IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Pengaturan") } }) }) { padding ->
+        Scaffold(topBar = { TopAppBar(title = { Column { Text("CrossMacro", fontWeight = FontWeight.Bold); Text("Android • v0.2.1", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }, actions = { IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Pengaturan") } }) }) { padding ->
             LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 28.dp)) {
+                item {
+                    Button(onClick = {
+                        val service = MacroAccessibilityService.instance
+                        if (service == null) openAccessibilitySettings(context)
+                        else runCatching { service.popup.show() }.onFailure { status = it.message ?: "Gagal membuka popup" }
+                    }, enabled = !recording && !playing, modifier = Modifier.fillMaxWidth()) {
+                        Text("Tampilkan popup mengambang")
+                    }
+                }
                 item {
                     Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -159,7 +170,15 @@ private fun CrossMacroApp(resumeCount: Int) {
             }
         }
         if (showSettings) AlertDialog(onDismissRequest = { showSettings = false }, title = { Text("Pengaturan & izin") }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                var warn by remember { mutableStateOf(dev.crossmacro.android.service.PopupStore(context).warn) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = warn, onCheckedChange = {
+                        dev.crossmacro.android.service.PopupStore(context).warn = it
+                        warn = it
+                    })
+                    Text("Ingatkan jika perubahan popup belum disimpan")
+                }
                 Text("Metode kontrol")
                 listOf("Otomatis", "Accessibility", "Shizuku").forEach { value -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(selected = backend == value, onClick = { backend = value }); Text(value) } }
                 OutlinedButton(onClick = { openAccessibilitySettings(context) }, modifier = Modifier.fillMaxWidth()) { Text("Aktifkan Accessibility Service") }

@@ -11,6 +11,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class MacroAccessibilityService : AccessibilityService() {
+    internal val popup by lazy { MacroPopup(this) }
+    override fun onDestroy() {
+        popup.close()
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
     override fun onServiceConnected() { instance = this }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
